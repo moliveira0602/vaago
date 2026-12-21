@@ -151,6 +151,11 @@ td:first-child{font-weight:600}
 .pill.soon{background:var(--mist);color:var(--forest);border:1.5px dashed var(--forest-3)}
 .pill.ref{background:var(--forest);color:var(--ivory)}
 .pill.none{color:var(--muted);background:transparent;padding-left:0}
+.pill.dev{background:var(--lime-soft);color:var(--forest);border:1.5px solid var(--lime)}
+tr.grp th{background:var(--mist);color:var(--forest);font-size:14px;font-weight:800;padding:14px 28px;border-bottom:1px solid var(--line)}
+.legend{list-style:none;display:flex;flex-wrap:wrap;gap:12px 28px;margin-top:32px;font-size:14px;color:var(--muted)}
+.legend li{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.verdict{margin-top:24px;max-width:80ch;font-size:17px;color:var(--forest)}
 .fine{margin-top:20px;font-size:14px;color:var(--muted);max-width:80ch}
 .positions{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;margin-top:64px}
 .positions .card{background:var(--lime-soft);box-shadow:none}
@@ -425,28 +430,46 @@ h2,h3{text-wrap:balance}
 <section id="concorrencia">
   <div class="wrap">
     <h2>Onde estamos face à referência do mercado.</h2>
-    <p class="sub">A Booksy é o concorrente que queremos igualar e superar. Comparamos o que o Vaago faz hoje com o que a Booksy anuncia no seu site público.</p>
+    <p class="sub">A Booksy é o concorrente que queremos igualar e superar. Comparamos o que o Vaago faz hoje, em produção, com o que a Booksy anuncia no seu site público.</p>
+
+    <ul class="legend" aria-label="Legenda">
+      <li><span class="pill on">Disponível</span> em produção e a funcionar</li>
+      <li><span class="pill dev">Em desenvolvimento</span> construído, ainda por publicar</li>
+      <li><span class="pill soon">Em breve</span><span class="pill soon">Roadmap</span> por fazer</li>
+      <li><span class="pill ref">Anunciado</span> a Booksy divulga-o no site</li>
+      <li><span class="pill none">A validar</span> não confirmado</li>
+    </ul>
 
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Capacidade</th><th>Vaago hoje</th><th>Booksy (site público)</th></tr></thead>
+        <thead><tr><th scope="col">Capacidade</th><th scope="col">Vaago hoje</th><th scope="col">Booksy (site público)</th></tr></thead>
         <tbody>
-          <tr><td>Marcação online pelo cliente</td><td><span class="pill on">Disponível</span></td><td><span class="pill ref">Anunciado</span></td></tr>
-          <tr><td>Agenda e gestão da equipa</td><td><span class="pill on">Disponível</span></td><td><span class="pill ref">Anunciado</span></td></tr>
-          <tr><td>Marca e logótipo próprios por barbearia</td><td><span class="pill on">Disponível</span></td><td><span class="pill none">A validar</span></td></tr>
+          <tr class="grp"><th colspan="3" scope="colgroup">Para o cliente</th></tr>
+          <tr><td>Marcação online sem criar conta</td><td><span class="pill on">Disponível</span></td><td><span class="pill none">A validar</span></td></tr>
+          <tr><td>Escolha de serviço, profissional, dia e hora</td><td><span class="pill on">Disponível</span></td><td><span class="pill ref">Anunciado</span></td></tr>
+          <tr><td>Confirmação por e-mail com botão para o calendário</td><td><span class="pill on">Disponível</span></td><td><span class="pill none">A validar</span></td></tr>
+          <tr><td>App instalável no ecrã inicial, sem loja</td><td><span class="pill on">Disponível</span></td><td><span class="pill none">A validar</span></td></tr>
+          <tr><td>Avaliações de clientes</td><td><span class="pill dev">Em desenvolvimento</span></td><td><span class="pill ref">Anunciado</span></td></tr>
           <tr><td>Pagamentos online e depósitos</td><td><span class="pill soon">Em breve</span></td><td><span class="pill ref">Anunciado</span></td></tr>
-          <tr><td>Lembretes e campanhas por SMS e e-mail</td><td><span class="pill soon">Roadmap</span></td><td><span class="pill ref">Anunciado</span></td></tr>
-          <tr><td>Avaliações de clientes</td><td><span class="pill soon">Roadmap</span></td><td><span class="pill ref">Anunciado</span></td></tr>
-          <tr><td>Lista de espera</td><td><span class="pill soon">Roadmap</span></td><td><span class="pill ref">Anunciado</span></td></tr>
-          <tr><td>Relatórios de negócio</td><td><span class="pill soon">Roadmap</span></td><td><span class="pill ref">Anunciado</span></td></tr>
+          <tr class="grp"><th colspan="3" scope="colgroup">Para a barbearia</th></tr>
+          <tr><td>Agenda do dia e gestão da equipa</td><td><span class="pill on">Disponível</span></td><td><span class="pill ref">Anunciado</span></td></tr>
+          <tr><td>Clientes, serviços e preços</td><td><span class="pill on">Disponível</span></td><td><span class="pill ref">Anunciado</span></td></tr>
+          <tr><td>Marca própria (logótipo e cores) por barbearia</td><td><span class="pill on">Disponível</span></td><td><span class="pill none">A validar</span></td></tr>
+          <tr><td>Notificações push no telemóvel</td><td><span class="pill on">Disponível</span></td><td><span class="pill none">A validar</span></td></tr>
+          <tr><td>Lembretes aos clientes por e-mail</td><td><span class="pill dev">Em desenvolvimento</span></td><td><span class="pill ref">Anunciado</span></td></tr>
+          <tr><td>Lembretes por SMS e WhatsApp</td><td><span class="pill soon">Roadmap</span></td><td><span class="pill ref">Anunciado</span></td></tr>
+          <tr><td>Relatórios de negócio</td><td><span class="pill dev">Em desenvolvimento</span></td><td><span class="pill ref">Anunciado</span></td></tr>
+          <tr class="grp"><th colspan="3" scope="colgroup">Para crescer</th></tr>
+          <tr><td>Lista de espera para cancelamentos</td><td><span class="pill soon">Roadmap</span></td><td><span class="pill ref">Anunciado</span></td></tr>
           <tr><td>Marketplace de descoberta de barbearias</td><td><span class="pill soon">Roadmap</span></td><td><span class="pill ref">Anunciado</span></td></tr>
-        </tbody>
+          </tbody>
       </table>
     </div>
-    <p class="fine">Fonte: páginas públicas da Booksy (booksy.com/pt-pt), consultadas durante o desenvolvimento. É uma leitura de marketing, não uma auditoria do produto: preços, comissões e profundidade de cada funcionalidade ainda estão por validar. Outras referências a analisar: Fresha e Treatwell.</p>
+    <p class="verdict"><strong>A leitura honesta:</strong> no essencial do dia a dia (marcar, agenda, equipa, clientes e serviços) estamos a par do que a Booksy anuncia. Estamos atrás em pagamentos online, lembretes por SMS, lista de espera e marketplace, e as avaliações, os relatórios e os lembretes por e-mail estão construídos mas ainda não publicados.</p>
+    <p class="fine">Fonte: páginas públicas da Booksy (booksy.com/pt-pt), consultadas durante o desenvolvimento. “A validar” significa que não conseguimos confirmar o ponto no site público, e não que a Booksy não o ofereça. É uma leitura de marketing, não uma auditoria do produto: preços, comissões e profundidade de cada funcionalidade ainda estão por validar. Outras referências a analisar: Fresha e Treatwell.</p>
 
     <div class="positions">
-      <div class="pt"><h3>A app é da barbearia</h3><p>Hipótese de posicionamento: cada barbearia tem o seu endereço e a sua identidade, em vez de aparecer numa lista ao lado dos concorrentes.</p></div>
+      <div class="pt"><h3>A app é da barbearia</h3><p>Hipótese de posicionamento: cada barbearia tem o seu endereço, o seu logótipo e as suas cores, em vez de aparecer numa lista ao lado dos concorrentes.</p></div>
       <div class="pt"><h3>Feita para Portugal</h3><p>Hipótese de posicionamento: português europeu, fuso e formatos locais e, a seguir, pagamento com MB Way.</p></div>
       <div class="pt"><h3>Rápida de usar</h3><p>Hipótese de posicionamento: marcar sem criar conta e gerir o dia em poucos toques, para uma equipa sem tempo.</p></div>
     </div>
@@ -466,6 +489,7 @@ h2,h3{text-wrap:balance}
           <li>Painel de gestão por barbearia<small>Agenda, clientes, serviços e equipa</small></li>
           <li>Superadmin<small>Criar barbearias e ver tudo o que acontece em cada uma</small></li>
           <li>Logótipo por barbearia<small>Aparece na gestão e na app do cliente</small></li>
+          <li>Confirmação por e-mail<small>Resumo da marcação e botão para o calendário</small></li>
           <li>Notificações<small>Alertas push na app instalada</small></li>
           <li>Adicionar ao ecrã<small>Um toque no Android, três toques guiados no iPhone. Cada app tem o seu ícone</small></li>
           <li>Ecrã de arranque da marca<small>Preloader Forest e Lime em todas as apps e nesta página</small></li>
@@ -475,15 +499,16 @@ h2,h3{text-wrap:balance}
         <h3>A seguir</h3>
         <ul>
           <li>Pagamentos online<small>Cartão e MB Way, com depósito opcional</small></li>
+          <li>Lembretes por e-mail<small>Já construído, falta publicar</small></li>
+          <li>Avaliações<small>Prova social para cada barbearia. Já construído, falta publicar</small></li>
           <li>Lembretes por SMS e WhatsApp<small>Menos faltas, sem trabalho manual</small></li>
-          <li>Avaliações<small>Prova social para cada barbearia</small></li>
         </ul>
       </div>
       <div class="col">
         <h3>Depois</h3>
         <ul>
           <li>Lista de espera<small>Preencher cancelamentos de última hora</small></li>
-          <li>Relatórios<small>Receita, ocupação e clientes recorrentes</small></li>
+          <li>Relatórios<small>Receita, ocupação e clientes recorrentes. Já construído, falta publicar</small></li>
           <li>Marketplace<small>Descoberta de barbearias por zona</small></li>
           <li>Domínio próprio por barbearia<small>Endereço e certificado automáticos</small></li>
         </ul>
