@@ -1,0 +1,14 @@
+# Cabeçalhos de segurança para vaago.online (home e /pitch). Só se aplicam ao domínio principal:
+# os subdomínios das apps têm o seu próprio .htaccess e não são afetados por este bloco.
+Options -Indexes
+
+<IfModule mod_headers.c>
+<If "%{HTTP_HOST} =~ /^(www\.)?vaago\.online$/">
+Header always set Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+Header always set X-Content-Type-Options "nosniff"
+Header always set X-Frame-Options "DENY"
+Header always set Referrer-Policy "strict-origin-when-cross-origin"
+Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+Header always set Strict-Transport-Security "max-age=63072000; includeSubDomains"
+</If>
+</IfModule>

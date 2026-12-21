@@ -65,6 +65,8 @@ python3 -m http.server 4000
 
 ## Publicação
 
+O ficheiro `.htaccess` define os cabeçalhos de segurança (CSP, HSTS, nosniff, X-Frame-Options). No servidor, o `.htaccess` da raiz já tem um bloco gerado pelo cPanel: acrescenta-se este bloco ao existente em vez de o substituir.
+
 Os ficheiros são copiados para a raiz web do domínio `vaago.online`, mantendo a estrutura:
 `index.html`, `style.css`, `script.js`, `favicon.ico` e `assets/` na raiz, e `pitch/` numa subpasta.
 Os caminhos dos recursos são absolutos (`/assets/...` e `/pitch/assets/...`), por isso o site tem de ser servido na raiz do domínio.
