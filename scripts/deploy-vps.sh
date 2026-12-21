@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Publica no VPS (vaago.online): frontends estáticos (zips) e/ou binários da API.
+#   scripts/deploy-vps.sh web   -> reconstrói os 3 zips e extrai-os nas pastas dos subdomínios
+#   scripts/deploy-vps.sh api   -> recompila api/worker/migrate e reinicia (aplica migrações)
+#   scripts/deploy-vps.sh all
+# Subdomínio da app do cliente de uma nova barbearia: ver deploy/vps/README.md
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+HOST=${VPS_HOST:-vaagonline@162.240.163.208}; PORT=${VPS_PORT:-22022}
+SSH=(ssh -p "$PORT" -o BatchMode=yes "$HOST"); SCP=(scp -q -P "$PORT" -o BatchMode=yes)
+what=${1:-all}
+if [[ $what == web || $what == all ]]; then
+  "$ROOT/scripts/build-static.sh"
+  "${SCP[@]}" "$ROOT"/dist-vps/vaggo-{business,admin,customer}.zip "$HOST:vaggo/releases/"
+  "${SSH[@]}" 'cd ~/public_html
+    unzip -oq ~/vaggo/releases/vaggo-business.zip -d app.vaago.online
+    unzip -oq ~/vaggo/releases/vaggo-admin.zip -d admin.vaago.online
+    # a mesma app do cliente serve todas as barbearias; cada subdomínio tem a sua cópia
+    for d in *.vaago.online; do case $d in app.*|admin.*) ;; *) unzip -oq ~/vaggo/releases/vaggo-customer.zip -d "$d";; esac; done
+    echo "web publicado"'
+fi
+if [[ $what == api || $what == all ]]; then
+  GO=${GO:-go}
+  mkdir -p "$ROOT/dist-vps/bin"
+  for c in api worker migrate bootstrap; do
+    (cd "$ROOT/backend" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 "$GO" build -ldflags="-s -w" -o "$ROOT/dist-vps/bin/$c" "./cmd/$c")
+    "${SCP[@]}" "$ROOT/dist-vps/bin/$c" "$HOST:vaggo/bin/$c.new"
+  done
+  "${SSH[@]}" 'V=$HOME/vaggo; cd $V/bin; for c in api worker migrate bootstrap; do chmod 700 $c.new; mv -f $c.new $c; done
+    set -a; . $V/.env; set +a; $V/bin/migrate
+    pkill -u $(id -u) -x api; pkill -u $(id -u) -x worker; sleep 1
+    setsid $V/bin/supervise.sh </dev/null >/dev/null 2>&1 &
+    sleep 8; curl -s -m5 localhost:8480/readyz; echo'
+fi

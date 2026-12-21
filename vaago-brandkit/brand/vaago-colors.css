@@ -1,0 +1,11 @@
+:root {
+  --vaago-forest: #142C24;
+  --vaago-lime: #D6FA53;
+  --vaago-ivory: #F7F7F2;
+  --vaago-white: #FFFFFF;
+  --vaago-black: #000000;
+  --vaago-background: var(--vaago-ivory);
+  --vaago-text: var(--vaago-forest);
+  --vaago-primary: var(--vaago-forest);
+  --vaago-accent: var(--vaago-lime);
+}

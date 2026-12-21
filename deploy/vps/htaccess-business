@@ -1,0 +1,32 @@
+# Gerado a partir de deploy/vps (scripts/build-static.sh). Proxy da API + cabeçalhos de segurança.
+Options -Indexes
+DirectoryIndex index.html
+ErrorDocument 404 /404.html
+
+<IfModule mod_rewrite.c>
+RewriteEngine On
+# API Go (só escuta em 127.0.0.1): o _api.php encaminha e define X-Forwarded-Host/-For, que a API usa
+# para identificar a barbearia (TRUST_LOOPBACK_PROXY=true). Com root, pode trocar por ProxyPass (README).
+RewriteRule ^api/v1/ /_api.php [L]
+</IfModule>
+
+<IfModule mod_headers.c>
+Header always set Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+Header always set X-Content-Type-Options "nosniff"
+Header always set X-Frame-Options "DENY"
+Header always set Referrer-Policy "strict-origin-when-cross-origin"
+Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+Header always set Strict-Transport-Security "max-age=63072000; includeSubDomains"
+Header always set X-Robots-Tag "noindex, nofollow"
+<FilesMatch "\.(html|json|webmanifest)$|^sw\.js$">
+  Header set Cache-Control "no-cache"
+</FilesMatch>
+<FilesMatch "\.(js|css|woff2?|png|jpe?g|webp|svg|ico)$">
+  Header setifempty Cache-Control "public, max-age=86400"
+</FilesMatch>
+</IfModule>
+
+<IfModule mod_deflate.c>
+SetEnvIf Request_URI "/business/events$" no-gzip=1
+AddOutputFilterByType DEFLATE text/html text/css application/javascript application/json image/svg+xml
+</IfModule>

@@ -1,0 +1,15 @@
+Registos DNS para o email vaago.online (a adicionar onde o DNS está alojado: ns1.etos.pt / ns2.etos.pt)
+Gerado a 2026-12-21. Sem estes registos, os emails enviados por envio@vaago.online podem ir para o spam.
+
+1) SPF  (ainda não existe nenhum TXT em vaago.online)
+   Tipo: TXT   Nome: @ (vaago.online)
+   Valor: v=spf1 +a +mx +ip4:162.240.163.208 ~all
+
+2) DKIM  (chave criada no cPanel; o servidor já assina o correio)
+   Tipo: TXT   Nome: default._domainkey
+   Valor: v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqujLuxzMGqEOSAv//km6CXSheCguOlXlq5KVVrXEfuzZkAwrGAlVhAbS5HX8mz5URhZ0fr81do/yyKIbgHa2YUlsMd6aILpDrdYTZlzjS0OrjOS2c5kHEVps6hHJtVS0w+iUqcNBhv9haNkUY8XFuluprnZ3VUJtBg7j4tW/rbk6+neEQq2bKr6Kr0Poo+lW36SAu92zeu/XuqrbkemiOxxFIPvjs4JLMNTkxzWdhmhJeIHo5GEcpwUE//w6PDphE4DGFbt7E7NMSsMCLfcfcc1XzZAzASAxgqo4QeZhjn3tYyuKjCFRvJnZ8/E8DzbVsRepsGxJI940w9ZF/hoHfwIDAQAB;
+
+3) DMARC  (já existe: v=DMARC1; p=quarantine; ...) - não alterar.
+   Como está em "quarantine", sem SPF/DKIM os emails são tratados como suspeitos.
+
+Verificar depois: dig +short TXT vaago.online ; dig +short TXT default._domainkey.vaago.online

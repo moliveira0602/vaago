@@ -1,0 +1,20 @@
+{
+  "name": "vaggo-platform",
+  "private": true,
+  "packageManager": "pnpm@9.15.0",
+  "scripts": {
+    "dev:customer": "pnpm --filter @vaggo/customer dev",
+    "dev:business": "pnpm --filter @vaggo/business dev",
+    "dev:admin": "pnpm --filter @vaggo/admin dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "pnpm -r lint"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2"
+  },
+  "dependencies": {
+    "@neon/config": "^1.18.1",
+    "@neon/env": "^2.1.30"
+  }
+}

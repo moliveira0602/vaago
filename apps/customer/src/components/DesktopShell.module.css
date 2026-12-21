@@ -1,0 +1,17 @@
+/* Em ecrãs largos a app ocupa uma coluna centrada, em altura total, como uma PWA instalada. */
+.shell { min-height: 100dvh; background: var(--color-background); }
+.screen { min-height: 100dvh; }
+
+@media (min-width: 601px) {
+  .shell { display: flex; justify-content: center; background: #EFEAE7; }
+  /* O transform prende as barras e folhas "fixed" à coluna da aplicação. */
+  .screen {
+    width: 100%;
+    max-width: 520px;
+    height: 100dvh;
+    overflow-y: auto;
+    transform: translateZ(0);
+    background: var(--color-background);
+    box-shadow: 0 0 0 1px rgb(0 0 0 / 6%), 0 0 60px rgb(46 32 26 / 10%);
+  }
+}

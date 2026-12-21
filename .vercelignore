@@ -1,0 +1,11 @@
+backend
+docs
+infrastructure
+image.png
+.env
+.env.*
+node_modules
+.next
+.neon
+.credenciais-producao.txt
+dist-vps

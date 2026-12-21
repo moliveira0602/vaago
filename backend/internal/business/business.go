@@ -1,0 +1,421 @@
+package business
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/vaggo/backend/internal/auth"
+	"github.com/vaggo/backend/internal/bookings"
+)
+
+type SSEBroker struct {
+	mu      sync.RWMutex
+	clients map[uuid.UUID]map[chan string]struct{}
+}
+
+func NewSSEBroker() *SSEBroker {
+	return &SSEBroker{clients: make(map[uuid.UUID]map[chan string]struct{})}
+}
+
+func (b *SSEBroker) Subscribe(tenantID uuid.UUID) chan string {
+	ch := make(chan string, 16)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.clients[tenantID] == nil {
+		b.clients[tenantID] = make(map[chan string]struct{})
+	}
+	b.clients[tenantID][ch] = struct{}{}
+	return ch
+}
+
+func (b *SSEBroker) Unsubscribe(tenantID uuid.UUID, ch chan string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if subs, ok := b.clients[tenantID]; ok {
+		delete(subs, ch)
+		close(ch)
+	}
+}
+
+func (b *SSEBroker) Broadcast(tenantID uuid.UUID, event string) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	for ch := range b.clients[tenantID] {
+		select {
+		case ch <- event:
+		default:
+		}
+	}
+}
+
+type Handler struct {
+	pool   *pgxpool.Pool
+	broker *SSEBroker
+}
+
+func NewHandler(pool *pgxpool.Pool, broker *SSEBroker) *Handler {
+	return &Handler{pool: pool, broker: broker}
+}
+
+type accessScope struct {
+	tenantID       uuid.UUID
+	role           string
+	professionalID *uuid.UUID
+}
+
+func resolveAuthorizedTenant(r *http.Request) (accessScope, bool) {
+	u, ok := auth.UserFromContext(r.Context())
+	if !ok || len(u.Memberships) == 0 {
+		return accessScope{}, false
+	}
+	makeScope := func(m auth.Membership) (accessScope, bool) {
+		if m.Role == "barber" && m.ProfessionalID == nil {
+			return accessScope{}, false
+		}
+		var professionalID *uuid.UUID
+		if m.Role == "barber" {
+			professionalID = m.ProfessionalID
+		}
+		return accessScope{tenantID: m.TenantID, role: m.Role, professionalID: professionalID}, true
+	}
+	requested := strings.TrimSpace(r.Header.Get("X-Tenant-ID"))
+	if requested != "" {
+		for _, m := range u.Memberships {
+			if m.TenantID.String() == requested {
+				return makeScope(m)
+			}
+		}
+		return accessScope{}, false
+	}
+	return makeScope(u.Memberships[0])
+}
+
+func (h *Handler) DashboardHandler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := resolveAuthorizedTenant(r)
+		if !ok {
+			http.Error(w, `{"error":"sem acesso ao estabelecimento"}`, http.StatusForbidden)
+			return
+		}
+
+		var timezone string
+		_ = h.pool.QueryRow(r.Context(), `SELECT timezone FROM tenants WHERE id = $1`, scope.tenantID).Scan(&timezone)
+		loc, err := time.LoadLocation(timezone)
+		if err != nil {
+			loc = time.UTC
+		}
+		now := time.Now().In(loc)
+		dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc).UTC()
+		dayEnd := time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, loc).UTC()
+
+		var totalToday, completedToday, cancelledToday, expectedCents, recordedCents int
+		err = h.pool.QueryRow(r.Context(), `
+			SELECT
+			  COUNT(*) FILTER (WHERE status NOT IN ('cancelled', 'no_show')),
+			  COUNT(*) FILTER (WHERE status = 'completed'),
+			  COUNT(*) FILTER (WHERE status = 'cancelled'),
+			  COALESCE(SUM(total_price_cents) FILTER (WHERE status NOT IN ('cancelled', 'no_show')), 0),
+			  COALESCE(SUM(paid_cents) FILTER (WHERE status = 'completed'), 0)
+			FROM bookings
+			WHERE tenant_id = $1 AND starts_at >= $2 AND starts_at < $3
+		  AND ($4::uuid IS NULL OR professional_id = $4)
+		`, scope.tenantID, dayStart, dayEnd, scope.professionalID).Scan(&totalToday, &completedToday, &cancelledToday, &expectedCents, &recordedCents)
+		if err != nil {
+			http.Error(w, `{"error":"erro ao calcular métricas"}`, http.StatusInternalServerError)
+			return
+		}
+
+		type nextBooking struct {
+			ID               uuid.UUID `json:"id"`
+			ReferenceCode    string    `json:"referenceCode"`
+			StartsAt         time.Time `json:"startsAt"`
+			CustomerName     string    `json:"customerName"`
+			ProfessionalName string    `json:"professionalName"`
+			DurationMinutes  int       `json:"durationMinutes"`
+		}
+		var next *nextBooking
+		var nb nextBooking
+		err = h.pool.QueryRow(r.Context(), `
+			SELECT b.id, b.reference_code, b.starts_at, c.full_name, p.name, b.total_duration_minutes
+			FROM bookings b
+			JOIN customers c ON c.tenant_id = b.tenant_id AND c.id = b.customer_id
+			JOIN professionals p ON p.tenant_id = b.tenant_id AND p.id = b.professional_id
+			WHERE b.tenant_id = $1 AND b.status IN ('confirmed', 'checked_in') AND b.starts_at >= $2 AND b.starts_at < $3
+			  AND ($4::uuid IS NULL OR b.professional_id = $4)
+			ORDER BY b.starts_at ASC
+			LIMIT 1
+		`, scope.tenantID, now.UTC(), dayEnd, scope.professionalID).Scan(&nb.ID, &nb.ReferenceCode, &nb.StartsAt, &nb.CustomerName, &nb.ProfessionalName, &nb.DurationMinutes)
+		if err == nil {
+			next = &nb
+		}
+		if scope.role == "barber" {
+			expectedCents = 0
+			recordedCents = 0
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"timezone":             timezone,
+			"totalToday":           totalToday,
+			"completedToday":       completedToday,
+			"cancelledToday":       cancelledToday,
+			"expectedRevenueCents": expectedCents,
+			"recordedRevenueCents": recordedCents,
+			"nextBooking":          next,
+		})
+	}
+}
+
+func (h *Handler) AgendaHandler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := resolveAuthorizedTenant(r)
+		if !ok {
+			http.Error(w, `{"error":"sem acesso ao estabelecimento"}`, http.StatusForbidden)
+			return
+		}
+
+		var timezone string
+		_ = h.pool.QueryRow(r.Context(), `SELECT timezone FROM tenants WHERE id = $1`, scope.tenantID).Scan(&timezone)
+		loc, err := time.LoadLocation(timezone)
+		if err != nil {
+			loc = time.UTC
+		}
+
+		dateStr := strings.TrimSpace(r.URL.Query().Get("date"))
+		if dateStr == "" {
+			dateStr = time.Now().In(loc).Format("2006-01-02")
+		}
+		target, err := time.ParseInLocation("2006-01-02", dateStr, loc)
+		if err != nil {
+			http.Error(w, `{"error":"data inválida"}`, http.StatusBadRequest)
+			return
+		}
+		dayStart := target.UTC()
+		dayEnd := target.AddDate(0, 0, 1).UTC()
+
+		rows, err := h.pool.Query(r.Context(), `
+			SELECT b.id, b.reference_code, b.status::text, b.starts_at, b.ends_at,
+			       b.total_duration_minutes, b.total_price_cents,
+			       c.full_name, c.phone_e164, p.id, p.name,
+			       COALESCE(array_agg(bs.service_name_snapshot) FILTER (WHERE bs.id IS NOT NULL), '{}')
+			FROM bookings b
+			JOIN customers c ON c.tenant_id = b.tenant_id AND c.id = b.customer_id
+			JOIN professionals p ON p.tenant_id = b.tenant_id AND p.id = b.professional_id
+			LEFT JOIN booking_services bs ON bs.tenant_id = b.tenant_id AND bs.booking_id = b.id
+			WHERE b.tenant_id = $1 AND b.starts_at >= $2 AND b.starts_at < $3
+			  AND ($4::uuid IS NULL OR b.professional_id = $4)
+			GROUP BY b.id, c.id, p.id
+			ORDER BY b.starts_at ASC
+		`, scope.tenantID, dayStart, dayEnd, scope.professionalID)
+		if err != nil {
+			http.Error(w, `{"error":"erro ao carregar agenda"}`, http.StatusInternalServerError)
+			return
+		}
+		defer rows.Close()
+
+		type agendaItem struct {
+			ID               uuid.UUID `json:"id"`
+			ReferenceCode    string    `json:"referenceCode"`
+			Status           string    `json:"status"`
+			StartsAt         time.Time `json:"startsAt"`
+			EndsAt           time.Time `json:"endsAt"`
+			DurationMinutes  int       `json:"durationMinutes"`
+			PriceCents       int       `json:"priceCents"`
+			CustomerName     string    `json:"customerName"`
+			CustomerPhone    string    `json:"customerPhone"`
+			ProfessionalID   uuid.UUID `json:"professionalId"`
+			ProfessionalName string    `json:"professionalName"`
+			Services         []string  `json:"services"`
+		}
+
+		items := []agendaItem{}
+		for rows.Next() {
+			var it agendaItem
+			if err := rows.Scan(
+				&it.ID, &it.ReferenceCode, &it.Status, &it.StartsAt, &it.EndsAt,
+				&it.DurationMinutes, &it.PriceCents,
+				&it.CustomerName, &it.CustomerPhone, &it.ProfessionalID, &it.ProfessionalName, &it.Services,
+			); err != nil {
+				http.Error(w, `{"error":"erro ao ler agenda"}`, http.StatusInternalServerError)
+				return
+			}
+			if scope.role == "barber" {
+				it.PriceCents = 0
+			}
+			items = append(items, it)
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"bookings": items, "date": dateStr})
+	}
+}
+
+func (h *Handler) UpdateBookingStatusHandler() http.HandlerFunc {
+	type statusReq struct {
+		Status string `json:"status"`
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := resolveAuthorizedTenant(r)
+		if !ok {
+			http.Error(w, `{"error":"sem acesso ao estabelecimento"}`, http.StatusForbidden)
+			return
+		}
+		bookingID, err := uuid.Parse(chi.URLParam(r, "id"))
+		if err != nil {
+			http.Error(w, `{"error":"id inválido"}`, http.StatusBadRequest)
+			return
+		}
+		var req statusReq
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, `{"error":"payload inválido"}`, http.StatusBadRequest)
+			return
+		}
+		if scope.role == "barber" && req.Status != "checked_in" && req.Status != "in_progress" && req.Status != "completed" && req.Status != "no_show" {
+			http.Error(w, `{"error":"ação não permitida ao barbeiro"}`, http.StatusForbidden)
+			return
+		}
+
+		var currentStatus string
+		var priceCents int
+		err = h.pool.QueryRow(r.Context(), `
+			SELECT status::text, total_price_cents FROM bookings
+			WHERE tenant_id = $1 AND id = $2 AND ($3::uuid IS NULL OR professional_id = $3)
+		`, scope.tenantID, bookingID, scope.professionalID).Scan(&currentStatus, &priceCents)
+		if err != nil {
+			http.Error(w, `{"error":"marcação não encontrada"}`, http.StatusNotFound)
+			return
+		}
+		if !bookings.CanTransition(currentStatus, req.Status) {
+			http.Error(w, `{"error":"transição de estado não permitida"}`, http.StatusConflict)
+			return
+		}
+
+		paidCents := 0
+		if req.Status == "completed" {
+			paidCents = priceCents
+		}
+		tag, err := h.pool.Exec(r.Context(), `
+			UPDATE bookings
+			SET status = $3::booking_status,
+			    paid_cents = CASE WHEN $3 = 'completed' THEN $4 ELSE paid_cents END,
+			    version = version + 1,
+			    updated_at = now()
+			WHERE tenant_id = $1 AND id = $2 AND status = $5::booking_status
+			  AND ($6::uuid IS NULL OR professional_id = $6)
+		`, scope.tenantID, bookingID, req.Status, paidCents, currentStatus, scope.professionalID)
+		if err != nil {
+			http.Error(w, `{"error":"erro ao atualizar estado"}`, http.StatusInternalServerError)
+			return
+		}
+		if tag.RowsAffected() == 0 {
+			http.Error(w, `{"error":"estado da marcação alterado por outro utilizador"}`, http.StatusConflict)
+			return
+		}
+
+		h.broker.Broadcast(scope.tenantID, fmt.Sprintf(`{"type":"booking_updated","bookingId":"%s","status":"%s"}`, bookingID, req.Status))
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func (h *Handler) CustomersHandler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := resolveAuthorizedTenant(r)
+		if !ok {
+			http.Error(w, `{"error":"sem acesso ao estabelecimento"}`, http.StatusForbidden)
+			return
+		}
+		if scope.role == "barber" {
+			http.Error(w, `{"error":"acesso restrito à gestão"}`, http.StatusForbidden)
+			return
+		}
+
+		rows, err := h.pool.Query(r.Context(), `
+			SELECT c.id, c.full_name, c.phone_e164, c.email,
+			       COUNT(b.id) FILTER (WHERE b.status NOT IN ('cancelled', 'no_show')),
+			       COALESCE(SUM(b.paid_cents) FILTER (WHERE b.status = 'completed'), 0),
+			       MAX(b.starts_at)
+			FROM customers c
+			LEFT JOIN bookings b ON b.tenant_id = c.tenant_id AND b.customer_id = c.id
+			WHERE c.tenant_id = $1
+			GROUP BY c.id
+			ORDER BY c.created_at DESC
+			LIMIT 100
+		`, scope.tenantID)
+		if err != nil {
+			http.Error(w, `{"error":"erro ao carregar clientes"}`, http.StatusInternalServerError)
+			return
+		}
+		defer rows.Close()
+
+		type customerDTO struct {
+			ID             uuid.UUID  `json:"id"`
+			FullName       string     `json:"fullName"`
+			PhoneE164      string     `json:"phoneE164"`
+			Email          *string    `json:"email,omitempty"`
+			VisitsCount    int        `json:"visitsCount"`
+			TotalPaidCents int        `json:"totalPaidCents"`
+			LastVisitAt    *time.Time `json:"lastVisitAt,omitempty"`
+		}
+		items := []customerDTO{}
+		for rows.Next() {
+			var c customerDTO
+			if err := rows.Scan(&c.ID, &c.FullName, &c.PhoneE164, &c.Email, &c.VisitsCount, &c.TotalPaidCents, &c.LastVisitAt); err != nil {
+				http.Error(w, `{"error":"erro ao ler clientes"}`, http.StatusInternalServerError)
+				return
+			}
+			items = append(items, c)
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"customers": items})
+	}
+}
+
+func (h *Handler) SSEHandler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := resolveAuthorizedTenant(r)
+		if !ok {
+			http.Error(w, `{"error":"sem acesso"}`, http.StatusForbidden)
+			return
+		}
+		if scope.role == "barber" {
+			http.Error(w, `{"error":"streaming indisponível para barbeiros"}`, http.StatusForbidden)
+			return
+		}
+		flusher, ok := w.(http.Flusher)
+		if !ok {
+			http.Error(w, "streaming não suportado", http.StatusInternalServerError)
+			return
+		}
+
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Connection", "keep-alive")
+
+		ch := h.broker.Subscribe(scope.tenantID)
+		defer h.broker.Unsubscribe(scope.tenantID, ch)
+
+		_, _ = fmt.Fprintf(w, "data: {\"type\":\"connected\"}\n\n")
+		flusher.Flush()
+
+		for {
+			select {
+			case <-r.Context().Done():
+				return
+			case msg, open := <-ch:
+				if !open {
+					return
+				}
+				_, _ = fmt.Fprintf(w, "data: %s\n\n", msg)
+				flusher.Flush()
+			}
+		}
+	}
+}
