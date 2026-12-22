@@ -5,6 +5,7 @@ import { CalendarDays, Phone } from "lucide-react";
 import { Button, EmptyState } from "@vaggo/ui";
 import { formatCurrency } from "@vaggo/config";
 import { QUICK_ACTION, STATUS_LABELS, formatTime, type AgendaBooking } from "./domain";
+import { STRIP_DAYS, stripStart, type DayLoad } from "./agendaDates";
 
 interface Props {
   bookings: AgendaBooking[];
@@ -12,6 +13,8 @@ interface Props {
   today: string;
   timezone: string;
   isBarber: boolean;
+  /** Marcações por dia da faixa de dias, para avisar sem abrir o dia. */
+  loads: Record<string, DayLoad>;
   busyId: string | null;
   onDateChange: (iso: string) => void;
   onOpen: (booking: AgendaBooking) => void;
@@ -47,10 +50,10 @@ const RAIL: Record<string, string> = {
   no_show: "var(--color-error)",
 };
 
-export function AgendaPanel({ bookings, date, today, timezone, isBarber, busyId, onDateChange, onOpen, onAdvance }: Props) {
+export function AgendaPanel({ bookings, date, today, timezone, isBarber, loads, busyId, onDateChange, onOpen, onAdvance }: Props) {
   const stripRef = useRef<HTMLDivElement>(null);
-  const start = date < addDays(today, -2) ? addDays(date, -2) : addDays(today, -2);
-  const days = Array.from({ length: 16 }, (_, i) => addDays(start, i));
+  const start = stripStart(date, today);
+  const days = Array.from({ length: STRIP_DAYS }, (_, i) => addDays(start, i));
   if (!days.includes(date)) days.push(date);
 
   useEffect(() => {
@@ -90,22 +93,38 @@ export function AgendaPanel({ bookings, date, today, timezone, isBarber, busyId,
         </p>
       </div>
 
-      <div ref={stripRef} className="relative -mx-5 flex gap-2 overflow-x-auto overscroll-x-contain px-5 pb-1" role="group" aria-label="Escolher dia">
+      <div ref={stripRef} className="relative -mx-5 -mt-2 flex gap-2 overflow-x-auto overscroll-x-contain px-5 pb-1 pt-2" role="group" aria-label="Escolher dia">
         {days.map((iso) => {
           const { weekday, day } = dayParts(iso);
           const selected = iso === date;
+          // Só dias de hoje em diante e que não estão abertos: o dia aberto já mostra a lista.
+          const load = !selected && iso >= today ? loads[iso] : undefined;
+          const waiting = (load?.pending ?? 0) > 0;
+          const label = load
+            ? `, ${load.total} ${load.total === 1 ? "marcação" : "marcações"}${waiting ? `, ${load.pending} por confirmar` : ""}`
+            : "";
           return (
             <button
               key={iso}
               type="button"
               aria-pressed={selected}
-              aria-label={`${weekday} ${day}${iso === today ? " (hoje)" : ""}`}
+              aria-label={`${weekday} ${day}${iso === today ? " (hoje)" : ""}${label}`}
               onClick={() => onDateChange(iso)}
               className={[
-                "flex min-h-[68px] min-w-[54px] shrink-0 flex-col items-center justify-center rounded-[16px] px-2 transition-colors",
+                "relative flex min-h-[68px] min-w-[54px] shrink-0 flex-col items-center justify-center rounded-[16px] px-2 transition-colors",
                 selected ? "bg-[var(--color-accent)] text-[var(--color-on-accent)] shadow-[var(--shadow-md)]" : "bg-[var(--color-surface)] shadow-[var(--shadow-sm)]",
               ].join(" ")}
             >
+              {load ? (
+                <span
+                  aria-hidden="true"
+                  data-day-load={load.total}
+                  data-day-waiting={waiting ? "1" : undefined}
+                  className={`absolute -top-1.5 right-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[11px] font-bold leading-none tabular-nums shadow-[var(--shadow-sm)] ${waiting ? "bg-[var(--color-warning)] text-[#1A1308]" : "bg-[var(--color-primary)] text-[var(--color-on-primary)]"}`}
+                >
+                  {load.total > 9 ? "9+" : load.total}
+                </span>
+              ) : null}
               <span className={`text-[11px] font-medium ${selected ? "opacity-90" : "text-[var(--color-text-secondary)]"}`}>{weekday}</span>
               <span className="tabular-nums text-[19px] font-bold">{day}</span>
               {iso === today ? <span aria-hidden="true" className={`mt-0.5 h-1 w-1 rounded-full ${selected ? "bg-[var(--color-on-accent)]" : "bg-[var(--color-primary)]"}`} /> : <span className="mt-0.5 h-1 w-1" />}

@@ -57,14 +57,28 @@ export function usePendingBookings(enabled: boolean) {
     void load();
   }, [enabled, load]);
 
-  // O contador também aparece no título da página e no ícone da app instalada.
+  // O contador também aparece no título da página e, na app instalada, no ícone.
+  // O badge do ícone só faz sentido na app instalada, por isso só se chama nesse modo.
+  const badged = useRef(false);
   useEffect(() => {
     if (!enabled) return;
     const base = document.title.replace(/^\(\d+\)\s*/, "");
     document.title = count > 0 ? `(${count}) ${base}` : base;
-    const nav = navigator as Navigator & { setAppBadge?: (n?: number) => Promise<void>; clearAppBadge?: () => Promise<void> };
-    if (count > 0) void nav.setAppBadge?.(count).catch(() => undefined);
-    else void nav.clearAppBadge?.().catch(() => undefined);
+    const nav = navigator as Navigator & { setAppBadge?: (n?: number) => Promise<void>; clearAppBadge?: () => Promise<void>; standalone?: boolean };
+    const installed = window.matchMedia?.("(display-mode: standalone)").matches === true || nav.standalone === true;
+    if (installed) {
+      try {
+        if (count > 0) {
+          badged.current = true;
+          void nav.setAppBadge?.(count)?.catch(() => undefined);
+        } else if (badged.current) {
+          badged.current = false;
+          void nav.clearAppBadge?.()?.catch(() => undefined);
+        }
+      } catch {
+        /* sem suporte a badges */
+      }
+    }
     return () => {
       document.title = base;
     };

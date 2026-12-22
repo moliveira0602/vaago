@@ -5,6 +5,8 @@
 # Requisitos: Docker, python3 com `playwright` (pip install playwright && playwright install chromium)
 #             e os zips das apps em dist-vps/ (scripts/build-static.sh) — se faltarem, constrói-os.
 # Uso:        scripts/e2e/run.sh [filtro]     (o filtro corre só os testes cujo nome o contém)
+#             E2E_BROWSER=webkit scripts/e2e/run.sh    (motor do Safari; por defeito chromium)
+#             E2E_DESKTOP=1 scripts/e2e/run.sh         (janela de computador em vez de telemóvel)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 ROOT="$PWD"
@@ -24,7 +26,7 @@ cleanup_old() { docker rm -f "$API" "$PG" >/dev/null 2>&1 || true; docker networ
 cleanup_old
 
 echo "→ apps estáticas"
-for a in customer business; do
+for a in customer business admin; do
   if [ ! -f "dist-vps/vaggo-$a.zip" ]; then APPS="$a" scripts/build-static.sh >/dev/null; fi
   mkdir -p "$WORK/$a" && unzip -oq "dist-vps/vaggo-$a.zip" -d "$WORK/$a"
 done
@@ -57,7 +59,8 @@ curl -sf -m2 localhost:18480/readyz >/dev/null || { docker logs "$API" | tail -2
 echo "→ servidores das apps"
 python3 scripts/e2e/server.py "$WORK/customer" 18190 127.0.0.1:18480 e2e-barber >"$WORK/srv-c.log" 2>&1 & PIDS+=($!)
 python3 scripts/e2e/server.py "$WORK/business" 18191 127.0.0.1:18480 e2e-barber >"$WORK/srv-b.log" 2>&1 & PIDS+=($!)
+python3 scripts/e2e/server.py "$WORK/admin" 18192 127.0.0.1:18480 e2e-barber >"$WORK/srv-a.log" 2>&1 & PIDS+=($!)
 sleep 2
 
 echo "→ testes"
-python3 scripts/e2e/e2e.py "$@"
+python3 "${E2E_SCRIPT:-scripts/e2e/e2e.py}" "$@"

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Button, trackEvent } from "@vaggo/ui";
+import { safariOutsideApp } from "./pushSupport";
 
 type Prefs = { BookingsPush: boolean; BookingsEmail: boolean; AccountEmail: boolean; MarketingEmail: boolean };
 type HistoryItem = { title: string; event: string; channel: "push" | "email"; status: "pending" | "sent" | "failed" | "skipped"; skipReason?: string; createdAt: string };
@@ -30,11 +31,12 @@ function platformName(): "ios" | "android" | "desktop" {
   return "desktop";
 }
 
-type Support = "ok" | "ios-install" | "unsupported";
+type Support = "ok" | "ios-install" | "safari-install" | "unsupported";
 function detectSupport(): Support {
   if (typeof window === "undefined") return "unsupported";
   if (isIos() && !isStandalone()) return "ios-install"; // no iOS o push só funciona com a app no ecrã principal
   if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return "unsupported";
+  if (safariOutsideApp()) return "safari-install";
   return "ok";
 }
 
@@ -63,7 +65,7 @@ export function NotificationsSection() {
     setSupport(detectSupport());
     if (typeof Notification !== "undefined") setPermission(Notification.permission);
     void load();
-    if ("serviceWorker" in navigator) {
+    if ("serviceWorker" in navigator && !safariOutsideApp()) {
       navigator.serviceWorker.ready
         .then((reg) => reg.pushManager.getSubscription())
         .then((sub) => setHereSubscribed(Boolean(sub)))
@@ -184,6 +186,8 @@ export function NotificationsSection() {
               <li>Abre a Vaago a partir do novo ícone e volta aqui.</li>
             </ol>
           </div>
+        ) : support === "safari-install" ? (
+          <p className="text-[13px] text-[var(--color-text-secondary)]">No Safari, as notificações só funcionam com a Vaago instalada (Ficheiro › Adicionar ao Dock, no Mac). Instala-a, abre-a a partir do novo ícone e volta aqui.</p>
         ) : support === "unsupported" ? (
           <p className="text-[13px] text-[var(--color-text-secondary)]">Este navegador não suporta notificações push. Usa o Chrome, Edge, Firefox ou o Safari mais recente.</p>
         ) : permission === "denied" ? (

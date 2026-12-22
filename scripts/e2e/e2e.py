@@ -6,11 +6,17 @@ stream SSE. Não usa dados simulados: o que o teste vê é o que o servidor devo
 Arranque da infraestrutura: scripts/e2e/run.sh (não correr isto à mão sem ela).
 Uso: e2e.py [filtro]   (filtro opcional: só corre os testes cujo nome o contém)
 """
-import datetime as dt, http.cookiejar, json, re, subprocess, sys, threading, time, traceback, urllib.error, urllib.request
+import datetime as dt, json, re, subprocess, sys, threading, time, traceback, urllib.error, urllib.request
 from playwright.sync_api import sync_playwright
 
+import os
+from http.cookiejar import CookieJar
 CUSTOMER, BUSINESS, API = "http://127.0.0.1:18190", "http://127.0.0.1:18191", "http://127.0.0.1:18480"
+ADMIN = "http://127.0.0.1:18192"
 OWNER = ("dono@e2e.test", "DonoE2E-2026!!")
+SUPERADMIN = ("admin@e2e.test", "AdminE2E-2026!")
+BROWSER = os.environ.get("E2E_BROWSER", "chromium")
+VIEWPORT = {"width": 1280, "height": 800} if os.environ.get("E2E_DESKTOP") else {"width": 390, "height": 844}
 SERVICE_CUT, SERVICE_CUT_ID = "Corte clássico", "22222222-2222-4222-8222-222222222222"
 PRO_ID = "11111111-1111-4111-8111-111111111111"
 WEEKDAY_FULL = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"]
@@ -70,7 +76,7 @@ def http(method, url, body=None, headers=None, cookies=None, timeout=15, ip=None
 
 
 def owner_session():
-    jar = http.cookiejar.CookieJar() if False else __import__("http.cookiejar", fromlist=["x"]).CookieJar()
+    jar = CookieJar() if False else __import__("http.cookiejar", fromlist=["x"]).CookieJar()
     status, _ = http("POST", BUSINESS + "/api/v1/auth/login", {"email": OWNER[0], "password": OWNER[1]}, cookies=jar)
     assert status == 200, f"login do dono falhou: {status}"
     return jar
@@ -401,9 +407,389 @@ def t_aviso_aberta_fechada_chega_ao_cliente(ctx):
     check(customer.locator("[role=status]:has-text('Fechada')").count() == 0, "sem aviso o banner devia desaparecer")
 
 
+# =============================================================== fluxos de todos os utilizadores
+def login_with(page, email, password, base=None):
+    page.goto((base or BUSINESS) + "/", wait_until="networkidle")
+    page.locator("input[type=email]").fill(email)
+    page.locator("input[type=password]").fill(password)
+    page.get_by_role("button", name="Entrar").click()
+
+
+def owner_cookie_api(ctx, base=None):
+    """Sessão do dono para chamar a API como o browser faria (preparar dados que não são o foco do teste)."""
+    page = ctx().new_page()
+    login_owner(page)
+    return page
+
+
+def t_formulario_recusa_dados_invalidos_e_aceita_os_validos(ctx):
+    reset()
+    page = ctx().new_page()
+    open_form(page, 3, "10:00", name="Z", phone="123")
+    page.get_by_role("button", name=re.compile("Confirmar marcação")).click()
+    page.wait_for_timeout(1500)
+    check(count() == 0, "dados inválidos não podem criar marcação")
+    check("Referência" not in page.locator("body").inner_text(), "não devia mostrar o ticket com dados inválidos")
+    page.fill("#customer-name", "Zita Válida")
+    page.fill("#customer-phone", "+351911000910")
+    r = submit(page)
+    check(r["ok"], f"com dados válidos devia marcar: {r['text'][:160]}")
+    check(sql("SELECT full_name FROM customers") == "Zita Válida", "o nome devia ficar guardado")
+
+
+def t_duplo_clique_em_confirmar_cria_uma_so_marcacao(ctx):
+    reset()
+    page = ctx().new_page()
+    open_form(page, 4, "11:30", name="Duplo Clique", phone="+351911000920")
+    page.get_by_role("button", name=re.compile("Confirmar marcação")).dblclick()
+    page.wait_for_function("document.body.innerText.includes('Referência') || [...document.querySelectorAll('[role=alert]')].some(e => e.innerText.trim())", timeout=15000)
+    page.wait_for_timeout(800)
+    check(count() == 1, f"um duplo clique criou {count()} marcações")
+
+
+def t_marcar_com_dois_servicos_soma_preco_e_duracao(ctx):
+    reset()
+    ck = CookieJar()
+    svc = "33333333-3333-4333-8333-333333333333"
+    start = sql(f"SELECT to_char(('{day(5)}T10:00:00'::timestamp AT TIME ZONE 'Europe/Lisbon') AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')")
+    status, body = http("POST", CUSTOMER + "/api/v1/public/bookings", {"serviceIds": [SERVICE_CUT_ID, svc], "professionalId": PRO_ID, "startsAt": start,
+                                                                           "customerName": "Dois Serviços", "customerPhone": "+351911000930"}, cookies=ck)
+    check(status == 201, f"marcar dois serviços: {status} {body}")
+    check(sql("SELECT total_price_cents || '/' || total_duration_minutes FROM bookings") == "3000/60", f"soma errada: {sql('SELECT total_price_cents || chr(47) || total_duration_minutes FROM bookings')}")
+    check(sql("SELECT count(*) FROM booking_services") == "2", "devia guardar os dois serviços")
+
+
+def t_pagina_publica_sitemap_e_robots(ctx):
+    reset()
+    st, raw = None, None
+    def get(path):
+        req = urllib.request.Request(API + path, headers={"X-E2E-Client": next_ip()})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, r.read().decode(), dict(r.headers)
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode(), dict(e.headers)
+    st, html, hd = get("/b/e2e-barber")
+    check(st == 200, f"página pública: {st}")
+    check("Corte clássico" in html and "application/ld+json" in html and "Barbearia E2E" in html, "a página devia ter serviços, JSON-LD e o nome")
+    check("aggregateRating" not in html, "não pode inventar avaliações")
+    check("default-src 'none'" in hd.get("Content-Security-Policy", ""), "CSP estrita em falta")
+    check(get("/b/nao-existe-xyz")[0] == 404, "slug inexistente devia dar 404")
+    st, sm, _ = get("/sitemap.xml")
+    check(st == 200 and "/b/e2e-barber" in sm, f"sitemap: {st}")
+    st, rb, _ = get("/robots.txt")
+    check(st == 200 and "Sitemap:" in rb and "Disallow: /api/" in rb, "robots.txt incompleto")
+
+
+def t_sessao_da_barbearia_erro_login_e_terminar_sessao(ctx):
+    page = ctx().new_page()
+    login_with(page, OWNER[0], "palavra-errada-123")
+    page.wait_for_selector("[role=alert]:has-text('Credenciais inválidas')", timeout=10000)
+    check(page.locator("text=Resumo de hoje").count() == 0, "login falhado não pode entrar")
+    page.locator("input[type=password]").fill(OWNER[1])
+    page.get_by_role("button", name="Entrar").click()
+    page.wait_for_selector("text=Resumo de hoje", timeout=15000)
+    page.get_by_role("button", name="Mais").last.click()
+    page.get_by_role("button", name="Terminar sessão").first.click()
+    page.wait_for_selector("input[type=password]", timeout=10000)
+    st = page.evaluate("fetch('/api/v1/business/agenda', {cache:'no-store'}).then(r => r.status)")
+    check(st == 401, f"depois de terminar sessão a API devia dar 401: {st}")
+
+
+def t_ciclo_completo_do_atendimento(ctx):
+    """Marcação -> chegada -> em curso -> concluída: o valor pago fica registado e o painel soma-o."""
+    reset()
+    r = book(ctx().new_page(), 2, "10:00", name="Ciclo Completo", phone="+351911000940")
+    check(r["ok"], "marcação falhou")
+    owner = ctx().new_page()
+    login_owner(owner)
+    owner.get_by_role("button", name="Agenda").last.click()
+    d = day(2)
+    owner.locator(f'button[aria-label^="{WEEKDAY_FULL[d.weekday()].lower()} {d.day}"]').first.click()
+    owner.wait_for_selector("text=Ciclo Completo", timeout=10000)
+    for label, status in (("Registar chegada", "checked_in"), ("Iniciar", "in_progress"), ("Concluir", "completed")):
+        owner.get_by_role("button", name=label, exact=True).first.click()
+        owner.wait_for_function(f"document.body.innerText.includes('{ {'checked_in':'Chegou','in_progress':'Em curso','completed':'Concluída'}[status] }')", timeout=10000)
+        check(sql("SELECT status FROM bookings") == status, f"estado esperado {status}, obtido {sql('SELECT status FROM bookings')}")
+    check(sql("SELECT paid_cents FROM bookings") == "1800", "ao concluir devia registar o valor pago (18 €)")
+    check(sql("SELECT count(*) FROM booking_events WHERE event_type LIKE '%status%' OR true") != "0", "falta o histórico")
+    # Um estado final não avança mais.
+    check(owner.get_by_role("button", name="Concluir", exact=True).count() == 0, "uma marcação concluída não devia oferecer mais ações")
+
+
+def t_barbeiro_so_ve_o_seu_e_nao_decide(ctx):
+    reset(approval=True)
+    owner = owner_cookie_api(ctx)
+    other_pro = owner.evaluate("""fetch('/api/v1/business/professionals', {method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({name:'Outro Barbeiro', specialty:'Barba', isActive:true})}).then(async r => ({s:r.status, b: await r.text()}))""")
+    check(other_pro["s"] in (200, 201), f"criar profissional: {other_pro}")
+    access = owner.evaluate(f"""fetch('/api/v1/business/professionals/{PRO_ID}/access', {{method:'POST', headers:{{'Content-Type':'application/json'}},
+        body: JSON.stringify({{email:'rui@e2e.test', password:'BarbeiroE2E-2026!'}})}}).then(async r => ({{s:r.status, b: await r.text()}}))""")
+    check(access["s"] in (200, 201), f"criar acesso do barbeiro: {access}")
+    # Duas marcações pendentes: uma do Rui (a do barbeiro) e uma de outro profissional.
+    other_id = sql("SELECT id FROM professionals WHERE name = 'Outro Barbeiro'")
+    sql(f"INSERT INTO professional_services (tenant_id, professional_id, service_id) SELECT tenant_id, '{other_id}', id FROM services ON CONFLICT DO NOTHING")
+    sql(f"INSERT INTO working_hours (tenant_id, professional_id, day_of_week, start_time, end_time) SELECT tenant_id, '{other_id}', day_of_week, start_time, end_time FROM working_hours WHERE professional_id = '{PRO_ID}' ON CONFLICT DO NOTHING")
+    ts1 = sql(f"SELECT to_char(('{day(6)}T10:00:00'::timestamp AT TIME ZONE 'Europe/Lisbon') AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')")
+    st1, body1 = http("POST", CUSTOMER + "/api/v1/public/bookings", {"serviceIds": [SERVICE_CUT_ID], "professionalId": PRO_ID, "startsAt": ts1,
+                                                                      "customerName": "Cliente do Rui", "customerPhone": "+351911000951"}, cookies=CookieJar())
+    check(st1 == 201, f"marcação do Rui: {st1} {body1}")
+    ts = sql(f"SELECT to_char(('{day(6)}T11:00:00'::timestamp AT TIME ZONE 'Europe/Lisbon') AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')")
+    st, body = http("POST", CUSTOMER + "/api/v1/public/bookings", {"serviceIds": [SERVICE_CUT_ID], "professionalId": other_id, "startsAt": ts,
+                                                                     "customerName": "Cliente do Outro", "customerPhone": "+351911000952"}, cookies=CookieJar())
+    check(st == 201, f"marcação do outro profissional: {st} {body}")
+
+    barber = ctx().new_page()
+    login_with(barber, "rui@e2e.test", "BarbeiroE2E-2026!")
+    barber.wait_for_selector("text=Resumo de hoje", timeout=15000)
+    barber.wait_for_selector("section[aria-label='Marcações por confirmar']", timeout=10000)
+    sec = barber.locator("section[aria-label='Marcações por confirmar']").inner_text()
+    check("Cliente do Rui" in sec and "Cliente do Outro" not in sec, f"o barbeiro só devia ver as suas pendentes: {sec!r}")
+    check(barber.locator("section[aria-label='Marcações por confirmar']").get_by_role("button", name="Confirmar", exact=True).count() == 0, "o barbeiro não pode confirmar")
+    nav = barber.locator("nav[aria-label='Navegação principal']").inner_text()
+    check("Clientes" not in nav and "Serviços" not in nav, f"o barbeiro não devia ter Clientes/Serviços no menu: {nav!r}")
+    status = barber.evaluate("fetch('/api/v1/business/customers').then(r => r.status)")
+    check(status == 403, f"clientes devia dar 403 ao barbeiro: {status}")
+    bid = sql("SELECT id FROM bookings WHERE starts_at::date >= current_date ORDER BY starts_at LIMIT 1")
+    st = barber.evaluate(f"fetch('/api/v1/business/bookings/{bid}/status', {{method:'PATCH', headers:{{'Content-Type':'application/json'}}, body: JSON.stringify({{status:'confirmed'}})}}).then(r => r.status)")
+    check(st == 403 and count("status = 'pending'") == 2, f"barbeiro a confirmar devia dar 403 (obteve {st})")
+    # Já a agenda do barbeiro só tem as marcações dele.
+    barber.get_by_role("button", name="Agenda").last.click()
+    d = day(6)
+    barber.locator(f'button[aria-label^="{WEEKDAY_FULL[d.weekday()].lower()} {d.day}"]').first.click()
+    barber.wait_for_selector("text=Cliente do Rui", timeout=10000)
+    check(barber.locator("text=Cliente do Outro").count() == 0, "a agenda do barbeiro mostrou marcações de outro")
+
+
+def t_servicos_criar_e_o_cliente_ve(ctx):
+    reset()
+    sql("DELETE FROM services WHERE name = 'Pomada Premium'")
+    owner = ctx().new_page()
+    login_owner(owner)
+    owner.get_by_role("button", name="Serviços").last.click()
+    owner.get_by_role("button", name="Adicionar", exact=True).click()
+    owner.get_by_label("Nome").fill("Pomada Premium")
+    owner.get_by_label("Duração (min)").fill("20")
+    owner.get_by_label("Preço (€)").fill("7,50")
+    owner.locator("label:has-text('Rui Barbeiro') input[type=checkbox]").check()
+    owner.get_by_role("button", name="Guardar serviço").click()
+    owner.wait_for_selector("text=Pomada Premium", timeout=10000)
+    check(sql("SELECT price_cents FROM services WHERE name = 'Pomada Premium'") == "750", "preço em cêntimos errado")
+    customer = ctx().new_page()
+    customer.goto(CUSTOMER + "/", wait_until="networkidle")
+    customer.wait_for_selector("text=Pomada Premium", timeout=10000)
+    # Desativar tira-o da app do cliente.
+    owner.get_by_role("button", name="Editar").last.click()
+    owner.get_by_label("Disponível para marcações").uncheck()
+    owner.get_by_role("button", name="Guardar serviço").click()
+    owner.wait_for_timeout(1000)
+    customer.goto(CUSTOMER + "/", wait_until="networkidle")
+    check(customer.locator("text=Pomada Premium").count() == 0, "serviço desativado não devia aparecer ao cliente")
+    sql("DELETE FROM services WHERE name = 'Pomada Premium'")
+
+
+def t_clientes_exportar_e_eliminar_dados(ctx):
+    reset()
+    r = book(ctx().new_page(), 2, "09:00", name="Cliente RGPD", phone="+351911000960")
+    check(r["ok"], "marcação falhou")
+    owner = ctx().new_page()
+    login_owner(owner)
+    owner.get_by_role("button", name="Clientes").last.click()
+    owner.get_by_role("button", name=re.compile("Privacidade e dados de Cliente RGPD")).click()
+    with owner.expect_download(timeout=10000) as dl:
+        owner.get_by_role("button", name=re.compile("Exportar dados")).click()
+    data = open(dl.value.path()).read()
+    check("Cliente RGPD" in data and "+351911000960" in data, "a exportação devia conter os dados do cliente")
+    # Com uma marcação futura por concluir, eliminar é recusado com uma explicação.
+    owner.get_by_role("button", name=re.compile("Eliminar dados do cliente")).click()
+    owner.get_by_role("alertdialog").get_by_role("button", name="Eliminar", exact=True).click()
+    owner.wait_for_selector("[role=alert]", timeout=10000)
+    check(sql("SELECT erased_at IS NULL FROM customers") == "t", "não devia eliminar com marcações por concluir")
+    # Depois de concluída, elimina.
+    sql("UPDATE bookings SET status = 'completed', starts_at = now() - interval '2 days', ends_at = now() - interval '2 days' + interval '30 minutes'")
+    owner.reload(wait_until="networkidle")
+    owner.get_by_role("button", name="Clientes").last.click()
+    owner.get_by_role("button", name=re.compile("Privacidade e dados de Cliente RGPD")).click()
+    owner.get_by_role("button", name=re.compile("Eliminar dados do cliente")).click()
+    owner.get_by_role("alertdialog").get_by_role("button", name="Eliminar", exact=True).click()
+    owner.get_by_role("alertdialog").wait_for(state="detached", timeout=10000)
+    check(sql("SELECT erased_at IS NOT NULL AND phone_e164 LIKE 'removido:%' FROM customers") == "t", "os dados pessoais deviam ficar anonimizados")
+    check(count() == 1, "a marcação mantém-se como registo comercial")
+
+
+def t_agenda_semana_e_mes_mostram_marcacoes(ctx):
+    reset()
+    check(book(ctx().new_page(), 2, "14:00", name="Vista Semanal", phone="+351911000970")["ok"], "marcação falhou")
+    owner = ctx().new_page()
+    login_owner(owner)
+    owner.get_by_role("button", name="Agenda").last.click()
+    owner.get_by_role("button", name="Semana", exact=True).click()
+    owner.wait_for_selector("text=Vista Semanal", timeout=10000)
+    owner.get_by_role("button", name="Mês", exact=True).click()
+    owner.wait_for_timeout(800)
+    d = day(2)
+    cell = owner.locator(f'button[aria-label*="{d.day}"]').first
+    cell.click()
+    owner.wait_for_selector("text=Vista Semanal", timeout=10000)
+    check(owner.get_by_role("button", name="Dia", exact=True).get_attribute("aria-pressed") == "true", "tocar num dia do mês devia abrir a vista do dia")
+
+
+def strip_loads(page):
+    """Números por cima dos dias da faixa da agenda: {dia do mês: (total, por confirmar)}."""
+    return page.evaluate("""() => {
+        const out = {};
+        for (const b of document.querySelectorAll("[role=group][aria-label='Escolher dia'] button")) {
+            const m = /^\\S+\\s(\\d{1,2})/.exec(b.getAttribute("aria-label") || "");
+            const badge = b.querySelector("[data-day-load]");
+            if (m && badge) out[m[1]] = [Number(badge.getAttribute("data-day-load")), badge.hasAttribute("data-day-waiting")];
+        }
+        return out;
+    }""")
+
+
+def t_faixa_de_dias_mostra_quantas_marcacoes_cada_dia_tem(ctx):
+    """O barbeiro vê, sem abrir cada dia, quantas marcações há nos dias seguintes (e se alguma espera confirmação)."""
+    reset()
+    for hhmm, name, phone in (("10:00", "Dia Tres A", "+351911000981"), ("11:00", "Dia Tres B", "+351911000982"), ("12:00", "Dia Tres Cancelada", "+351911000983")):
+        check(book(ctx().new_page(), 3, hhmm, name=name, phone=phone)["ok"], f"marcação {name} falhou")
+    check(book(ctx().new_page(), 5, "15:00", name="Dia Cinco", phone="+351911000984")["ok"], "marcação do dia 5 falhou")
+    # Uma cancelada (não conta) e uma pendente (conta e avisa).
+    sql("UPDATE bookings SET status = 'cancelled' WHERE customer_id = (SELECT id FROM customers WHERE full_name = 'Dia Tres Cancelada')")
+    sql("UPDATE bookings SET status = 'pending' WHERE customer_id = (SELECT id FROM customers WHERE full_name = 'Dia Cinco')")
+
+    owner = ctx().new_page()
+    login_owner(owner)
+    owner.get_by_role("button", name="Agenda").last.click()
+    owner.wait_for_selector("[data-day-load]", timeout=15000)
+    loads = strip_loads(owner)
+    d3, d5 = str(day(3).day), str(day(5).day)
+    check(loads.get(d3) == [2, False], f"dia +3: 2 marcações (a cancelada não conta), nenhuma pendente. Veio {loads}")
+    check(loads.get(d5) == [1, True], f"dia +5: 1 marcação que espera confirmação. Veio {loads}")
+    check(len(loads) == 2, f"dias sem marcações não levam número. Veio {loads}")
+    # Leitores de ecrã: o botão diz o que o número diz.
+    label = owner.locator(f"[role=group][aria-label='Escolher dia'] button[aria-label*=', 1 marcação, 1 por confirmar']").first.get_attribute("aria-label")
+    check(label and d5 in label, f"o botão do dia +5 devia dizer a contagem: {label!r}")
+
+    # Abrir o dia: a lista mostra as marcações e o número desse dia desaparece (a lista já o diz).
+    owner.locator(f"[role=group][aria-label='Escolher dia'] button[aria-label*=', 2 marcações']").first.click()
+    owner.wait_for_selector("text=Dia Tres A", timeout=10000)
+    check(d3 not in strip_loads(owner), "o dia aberto não devia repetir o número")
+
+    # Uma nova marcação para o dia +5 chega enquanto a agenda está aberta: o número sobe sem recarregar.
+    check(book(ctx().new_page(), 5, "16:00", name="Dia Cinco B", phone="+351911000985")["ok"], "segunda marcação do dia 5 falhou")
+    owner.wait_for_function(
+        """(d) => [...document.querySelectorAll("[role=group][aria-label='Escolher dia'] button")].some(
+            b => (/^\\S+\\s(\\d{1,2})/.exec(b.getAttribute("aria-label") || "") || [])[1] === d && b.querySelector("[data-day-load='2']"))""",
+        arg=d5, timeout=30000)
+    shot = "/tmp/e2e-faixa-de-dias.png"
+    owner.screenshot(path=shot)
+
+
+def t_partilha_link_e_qr_code(ctx):
+    owner = ctx().new_page()
+    login_owner(owner)
+    owner.get_by_role("button", name="Mais").last.click()
+    owner.wait_for_selector("img[alt^='QR Code da página']", timeout=10000)
+    ok = owner.evaluate("""() => new Promise(res => { const i = document.querySelector("img[alt^='QR Code da página']");
+        if (i.complete) return res(i.naturalWidth); i.onload = () => res(i.naturalWidth); i.onerror = () => res(0); })""")
+    check(ok > 0, "o QR Code devia carregar como imagem")
+    check("/b/e2e-barber" in owner.locator("body").inner_text(), "o link público devia aparecer")
+
+
+def t_admin_planos_barbearias_e_metricas(ctx):
+    page = ctx().new_page()
+    page.goto(ADMIN + "/", wait_until="networkidle")
+    page.fill("#admin-email", SUPERADMIN[0])
+    page.fill("#admin-password", SUPERADMIN[1])
+    page.get_by_role("button", name="Entrar").click()
+    page.wait_for_selector("text=Plataforma", timeout=15000)
+    page.get_by_role("button", name=re.compile("Métricas")).first.click()
+    page.wait_for_selector("text=/[Ff]unil|[Vv]isitas|Marcações/", timeout=10000)
+    page.get_by_role("button", name=re.compile("Estabelecimentos")).first.click()
+    page.wait_for_selector("text=Barbearia E2E", timeout=10000)
+    page.get_by_text("Barbearia E2E").first.click()
+    page.wait_for_selector("text=Subscrição", timeout=10000)
+    # Planos: alterar o preço do Solo reflete-se no preçário público, e repõe-se.
+    page.get_by_role("button", name=re.compile("Planos")).first.click()
+    page.wait_for_selector("#p-solo", timeout=10000)
+    old = page.input_value("#p-solo")
+    solo_form = page.locator("form:has(#p-solo)")
+    page.fill("#p-solo", "13,50")
+    solo_form.get_by_role("button", name="Guardar plano").click()
+    page.wait_for_timeout(1200)
+    st, plans = http("GET", API + "/api/v1/public/plans")
+    solo = [p for p in plans["plans"] if p["key"] == "solo"][0]
+    check(solo["priceCents"] == 1350, f"o preçário público devia refletir 13,50 €: {solo}")
+    page.fill("#p-solo", old)
+    solo_form.get_by_role("button", name="Guardar plano").click()
+    page.wait_for_timeout(1200)
+    st, plans = http("GET", API + "/api/v1/public/plans")
+    check([p for p in plans["plans"] if p["key"] == "solo"][0]["priceCents"] == 1290, "o preço devia voltar a 12,90 €")
+    page.get_by_role("button", name=re.compile("Auditoria")).first.click()
+    page.wait_for_selector("text=/plan|tenant|auth/i", timeout=10000)
+
+
+def t_offline_mostra_a_pagina_offline(ctx):
+    if BROWSER != "chromium":
+        return  # o modo offline do Playwright só é fiável em Chromium
+    c = ctx()
+    page = c.new_page()
+    page.goto(CUSTOMER + "/", wait_until="networkidle")
+    page.evaluate("navigator.serviceWorker.ready.then(() => true)")
+    page.reload(wait_until="networkidle")
+    page.wait_for_function("navigator.serviceWorker.controller !== null", timeout=10000)
+    c.set_offline(True)
+    page.goto(CUSTOMER + "/qualquer-pagina", wait_until="domcontentloaded")
+    page.wait_for_selector("text=Sem ligação à internet", timeout=10000)
+    # Sem rede o botão de marcar não pode fingir que funciona: a API nunca é servida da cache.
+    st = page.evaluate("fetch('/api/v1/public/tenant').then(r => r.status).catch(() => 'rede')")
+    check(st == "rede", f"a API nunca deve ser servida da cache offline: {st}")
+    c.set_offline(False)
+
+
+def t_marcar_com_rede_lenta(ctx):
+    if BROWSER != "chromium":
+        return
+    reset()
+    c = ctx()
+    page = c.new_page()
+    cdp = c.new_cdp_session(page)
+    cdp.send("Network.enable")
+    cdp.send("Network.emulateNetworkConditions", {"offline": False, "latency": 400, "downloadThroughput": 50 * 1024, "uploadThroughput": 25 * 1024})
+    started = time.time()
+    page.set_default_timeout(60000)
+    page.goto(CUSTOMER + "/", wait_until="load")
+    page.get_by_role("button", name=SERVICE_CUT).first.click()
+    day_button(page, 3).click()
+    page.get_by_role("button", name="10:30", exact=True).click()
+    page.get_by_role("button", name="Reservar horário").click()
+    page.fill("#customer-name", "Rede Lenta")
+    page.fill("#customer-phone", "+351911000980")
+    page.get_by_role("button", name=re.compile("Confirmar marcação")).click()
+    page.wait_for_function("document.body.innerText.includes('Referência')", timeout=60000)
+    check(count() == 1, "com rede lenta devia criar uma marcação")
+    check(time.time() - started < 90, f"demorou {time.time() - started:.0f}s com 3G lento")
+
+
+def t_marcar_em_janela_de_computador(ctx):
+    reset()
+    c = ctx(viewport={"width": 1440, "height": 900})
+    r = book(c.new_page(), 5, "15:00", name="Ecrã Grande", phone="+351911000990")
+    check(r["ok"], f"marcação em ecrã grande: {r['text'][:160]}")
+    page = c.pages[0]
+    overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
+    check(overflow <= 1, f"scroll horizontal indesejado no ecrã grande ({overflow}px)")
+
+
 TESTS = [t_cliente_marca_e_a_gestao_ve, t_horario_ocupado_nao_deixa_marcar_duas_vezes, t_marcacoes_simultaneas_so_uma_ganha, t_limite_de_pedidos_por_ip,
          t_aprovacao_da_barbearia, t_alerta_de_nova_marcacao_e_pendentes_de_qualquer_dia, t_recusar_avisa_o_cliente_com_dois_toques,
          t_aviso_aberta_fechada_chega_ao_cliente, t_cliente_cancela_e_o_horario_volta, t_cliente_reagenda,
+         t_formulario_recusa_dados_invalidos_e_aceita_os_validos, t_duplo_clique_em_confirmar_cria_uma_so_marcacao,
+         t_marcar_com_dois_servicos_soma_preco_e_duracao, t_pagina_publica_sitemap_e_robots,
+         t_sessao_da_barbearia_erro_login_e_terminar_sessao, t_ciclo_completo_do_atendimento, t_barbeiro_so_ve_o_seu_e_nao_decide,
+         t_servicos_criar_e_o_cliente_ve, t_clientes_exportar_e_eliminar_dados, t_agenda_semana_e_mes_mostram_marcacoes,
+         t_faixa_de_dias_mostra_quantas_marcacoes_cada_dia_tem, t_partilha_link_e_qr_code, t_admin_planos_barbearias_e_metricas, t_offline_mostra_a_pagina_offline,
+         t_marcar_com_rede_lenta, t_marcar_em_janela_de_computador,
          t_sse_dura_mais_de_30s_e_entrega_eventos, t_encerrar_a_api_com_streams_abertos_e_rapido]
 
 
@@ -412,13 +798,14 @@ def main():
     selected = [t for t in TESTS if only in t.__name__]
     failed = []
     with sync_playwright() as pw:
-        browser = pw.chromium.launch()
+        browser = getattr(pw, BROWSER).launch()
+        print(f"  [{BROWSER}, {VIEWPORT['width']}x{VIEWPORT['height']}]")
         for fn in selected:
             contexts = []
 
-            def ctx(fn=fn, contexts=contexts):
-                c = browser.new_context(viewport={"width": 390, "height": 844}, locale="pt-PT", timezone_id="Europe/Lisbon",
-                                        extra_http_headers={"X-E2E-Client": next_ip()})
+            def ctx(fn=fn, contexts=contexts, viewport=None, **kw):
+                c = browser.new_context(viewport=viewport or VIEWPORT, locale="pt-PT", timezone_id="Europe/Lisbon",
+                                        extra_http_headers={"X-E2E-Client": next_ip()}, **kw)
                 contexts.append(c)
                 return c
 

@@ -11,7 +11,7 @@ import {
   DAY_MS, EMPTY_INSTALL_STATE, nextVisitState, parseInstallState, parseVisitState,
   shouldOfferInstall, VISIT_GAP_MS, withDismissal, withInstalled,
 } from "../../packages/ui/src/installPolicy.ts";
-import { addDays, addMonths, daysBetween, groupByDay, localDay, mondayOf, rangeFor, shiftDate } from "../../apps/business/src/components/agendaDates.ts";
+import { addDays, addMonths, dayLoads, daysBetween, groupByDay, localDay, mondayOf, rangeFor, shiftDate, stripRange } from "../../apps/business/src/components/agendaDates.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const APPS = ["customer", "business", "admin"];
@@ -519,4 +519,30 @@ test("RGPD: os botões de exportar e eliminar existem e a eliminação pede conf
   assert.match(panel, /setConfirming\(true\)/, "a eliminação passa por um passo de confirmação");
   assert.match(panel, /Não dá para desfazer/);
   assert.match(panel, /method: "POST"/);
+});
+
+test("faixa de dias da agenda: intervalo contíguo e contagem por dia ignora canceladas e faltas", () => {
+  // Hoje: a faixa começa 2 dias antes e cobre 16 dias.
+  assert.deepEqual(stripRange("2026-12-22", "2026-12-22"), { from: "2026-12-20", to: "2027-01-04" });
+  // Data escolhida muito antiga: a faixa recua para a mostrar.
+  assert.equal(stripRange("2026-11-01", "2026-12-22").from, "2026-10-30");
+  // Nunca ultrapassa o limite de 42 dias do servidor.
+  const { from, to } = stripRange("2027-06-01", "2026-12-22");
+  assert.ok(daysBetween(from, to).length <= 42);
+
+  const loads = dayLoads(
+    [
+      { startsAt: "2026-12-23T10:00:00Z", status: "confirmed" },
+      { startsAt: "2026-12-23T11:00:00Z", status: "pending" },
+      { startsAt: "2026-12-23T12:00:00Z", status: "cancelled" },
+      { startsAt: "2026-12-23T13:00:00Z", status: "no_show" },
+      // 23:30 UTC de 24/12 já é 25/12? Não: em Lisboa (UTC+0 no inverno) é 24/12.
+      { startsAt: "2026-12-24T23:30:00Z", status: "confirmed" },
+    ],
+    "Europe/Lisbon",
+  );
+  assert.deepEqual(loads["2026-12-23"], { total: 2, pending: 1 });
+  assert.deepEqual(loads["2026-12-24"], { total: 1, pending: 0 });
+  // Fuso à frente de UTC muda o dia civil.
+  assert.equal(dayLoads([{ startsAt: "2026-12-24T23:30:00Z", status: "confirmed" }], "Europe/Helsinki")["2026-12-25"]?.total, 1);
 });

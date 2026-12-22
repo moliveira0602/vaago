@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   BarChart3,
   Calendar,
@@ -36,7 +36,7 @@ import { ServicesPanel } from "./ServicesPanel";
 import { SchedulePanel } from "./SchedulePanel";
 import { AgendaPanel } from "./AgendaPanel";
 import { AgendaRange } from "./AgendaRange";
-import { rangeFor, type AgendaView } from "./agendaDates";
+import { dayLoads, rangeFor, stripRange, type AgendaView, type DayLoad } from "./agendaDates";
 import { CustomersPanel } from "./CustomersPanel";
 import { ReportsPanel } from "./ReportsPanel";
 import { QUICK_ACTION, STATUS_LABELS, STATUS_TONE, formatDayTime, formatTime, type AgendaBooking, type CustomerRow } from "./domain";
@@ -104,6 +104,8 @@ export function BusinessApp() {
   const [agendaView, setAgendaView] = useState<AgendaView>("day");
   // Cada resposta traz a chave do pedido: dados de outro dia/vista nunca aparecem como se fossem os atuais.
   const [agendaData, setAgendaData] = useState<{ key: string; bookings: AgendaBooking[] }>({ key: "", bookings: [] });
+  const timezoneRef = useRef("Europe/Lisbon");
+  const [stripLoads, setStripLoads] = useState<Record<string, DayLoad>>({});
   const agendaKey = `${agendaView}:${agendaDate}`;
   const agenda = agendaData.key === agendaKey ? agendaData.bookings : [];
   const agendaLoading = agendaData.key !== agendaKey;
@@ -185,6 +187,20 @@ export function BusinessApp() {
     if (res.ok) {
       const data = (await res.json()) as { bookings: AgendaBooking[] };
       setAgendaData({ key, bookings: data.bookings });
+    }
+    // Números por cima dos dias da faixa. Falhar aqui não pode estragar a agenda do dia.
+    if (agendaView === "day") {
+      try {
+        const tz = timezoneRef.current;
+        const strip = stripRange(agendaDate, todayInTimezone(tz));
+        const stripRes = await fetch(`/api/v1/business/agenda?from=${strip.from}&to=${strip.to}`, { cache: "no-store" });
+        if (stripRes.ok) {
+          const stripData = (await stripRes.json()) as { bookings: AgendaBooking[] };
+          setStripLoads(dayLoads(stripData.bookings, tz));
+        }
+      } catch {
+        /* mantém os números anteriores */
+      }
     }
   }, [agendaDate, agendaView]);
 
@@ -538,6 +554,7 @@ export function BusinessApp() {
 
   const tenantName = user.memberships[0]?.tenantName ?? "Barbearia";
   const timezone = dashboard?.timezone ?? "Europe/Lisbon";
+  timezoneRef.current = timezone;
 
   if (isBarber && !user.memberships[0]?.professionalId) {
     return (
@@ -705,6 +722,7 @@ export function BusinessApp() {
                 today={todayInTimezone(timezone)}
                 timezone={timezone}
                 isBarber={isBarber}
+                loads={stripLoads}
                 busyId={quickBusyId}
                 onDateChange={setAgendaDate}
                 onOpen={(item) => { setActionError(null); setSelectedBooking(item); }}

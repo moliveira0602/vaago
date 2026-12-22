@@ -66,3 +66,35 @@ export function shiftDate(view: AgendaView, iso: string, direction: -1 | 1): str
   if (view === "week") return addDays(iso, 7 * direction);
   return addMonths(iso, direction);
 }
+
+/** Quantos dias tem a faixa de dias da agenda (contíguos, a partir de `stripStart`). */
+export const STRIP_DAYS = 16;
+
+/** Primeiro dia da faixa: dois dias antes de hoje, ou antes da data escolhida se for mais antiga. */
+export function stripStart(date: string, today: string): string {
+  return date < addDays(today, -2) ? addDays(date, -2) : addDays(today, -2);
+}
+
+/** Intervalo contíguo da faixa de dias (o que se pede ao servidor para os números). */
+export function stripRange(date: string, today: string): { from: string; to: string } {
+  const from = stripStart(date, today);
+  return { from, to: addDays(from, STRIP_DAYS - 1) };
+}
+
+/** Carga de um dia: marcações que contam (sem canceladas nem faltas) e quantas ainda esperam confirmação. */
+export interface DayLoad {
+  total: number;
+  pending: number;
+}
+
+export function dayLoads(items: { startsAt: string; status: string }[], timeZone: string): Record<string, DayLoad> {
+  const out: Record<string, DayLoad> = {};
+  for (const item of items) {
+    if (item.status === "cancelled" || item.status === "no_show") continue;
+    const key = localDay(item.startsAt, timeZone);
+    const load = (out[key] ??= { total: 0, pending: 0 });
+    load.total += 1;
+    if (item.status === "pending") load.pending += 1;
+  }
+  return out;
+}

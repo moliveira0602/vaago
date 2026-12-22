@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { safariOutsideApp } from "./pushSupport";
 
 const KEY = "vaago-push-nudge-until";
 
@@ -19,6 +20,7 @@ export function PushNudge({ onOpen }: { onOpen: () => void }) {
         if (until > Date.now()) return;
         if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return;
         if (Notification.permission === "denied") return;
+        if (safariOutsideApp()) return; // sem Web Push fora da app instalada; ver pushSupport.ts
         const reg = await navigator.serviceWorker.ready;
         const sub = await reg.pushManager.getSubscription();
         if (!cancelled && !sub) setShow(true);
