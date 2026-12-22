@@ -484,7 +484,7 @@ export function BookingFlow() {
       <main className={`mx-auto min-h-dvh max-w-lg px-5 py-8 ${motionStyles.flowEnter}`}>
         <GsapStagger y={18} stagger={0.12} className="overflow-hidden rounded-[24px] bg-[var(--color-surface)] shadow-[var(--shadow-md)]">
           <div className={`px-6 pb-7 pt-8 text-center text-[var(--color-on-ink)] ${cancelledDone ? "bg-[var(--color-ink)]" : "bg-[var(--color-primary)] !text-[var(--color-on-primary)]"}`}>
-            <div className={`mx-auto flex h-14 w-14 items-center justify-center rounded-full ${cancelledDone ? "bg-white/20" : "bg-[var(--color-accent)] text-[var(--color-on-accent)]"}`}>
+            <div className={`mx-auto flex h-14 w-14 items-center justify-center rounded-full ${cancelledDone ? "bg-white/20" : "bg-[var(--color-on-primary)] text-[var(--color-primary)]"}`}>
               {cancelledDone ? <XCircle className="h-8 w-8" /> : <CheckCircle2 className={`h-8 w-8 ${motionStyles.checkPop}`} />}
             </div>
             <h1 className="mt-4 text-[22px] font-bold tracking-[-0.02em]">
