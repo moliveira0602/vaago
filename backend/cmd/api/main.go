@@ -24,6 +24,8 @@ import (
 	"github.com/vaggo/backend/internal/config"
 	"github.com/vaggo/backend/internal/database"
 	"github.com/vaggo/backend/internal/entitlements"
+	"github.com/vaggo/backend/internal/mailer"
+	"github.com/vaggo/backend/internal/onboarding"
 	"github.com/vaggo/backend/internal/publicpage"
 	"github.com/vaggo/backend/internal/push"
 	"github.com/vaggo/backend/internal/recovery"
@@ -135,6 +137,11 @@ func main() {
 	r.Route("/api/v1", func(r chi.Router) {
 		// Preçário: público e sem barbearia (alimenta a landing da Vaago).
 		r.Get("/public/plans", entitlements.PublicPlansHandler(pool))
+		// Registo autónomo de barbearias (fora do grupo de tenant: ainda não há barbearia). Desligado por defeito.
+		signup := onboarding.NewSignup(pool, authSvc, mailer.New(mailer.Config{Host: cfg.SMTPHost, Port: cfg.SMTPPort, User: cfg.SMTPUser, Password: cfg.SMTPPassword, From: cfg.SMTPFrom, FromName: "Vaago"}), cfg.NotifyEmail, cfg.PlatformBaseDomain, logger)
+		r.Get("/public/signup/status", signup.StatusHandler())
+		r.Get("/public/signup/available", signup.AvailableHandler())
+		r.Post("/public/signup", signup.SignupHandler())
 		// Rotas públicas com resolução multi-tenant por Host / subdomínio
 		r.Group(func(r chi.Router) {
 			r.Use(tenants.TenantMiddleware(tenantRepo, cfg.PlatformBaseDomain, cfg.AllowDevTenantHeader))
@@ -178,6 +185,11 @@ func main() {
 			r.Get("/business/reports", businessHandler.ReportsHandler())
 			r.Get("/business/reviews", businessHandler.ReviewsHandler())
 			r.Get("/business/branding", businessHandler.GetBrandingHandler())
+			r.Get("/business/onboarding", businessHandler.GetOnboardingHandler())
+			r.Post("/business/onboarding/publish", businessHandler.PublishHandler())
+			r.Post("/business/onboarding/shared", businessHandler.MarkSharedHandler())
+			r.Post("/business/onboarding/dismiss", businessHandler.DismissOnboardingHandler())
+			r.Put("/business/establishment", businessHandler.UpdateEstablishmentHandler())
 			r.Get("/business/share", businessHandler.GetShareHandler())
 			r.Get("/business/share/qr.png", businessHandler.GetShareQRHandler())
 			r.Get("/business/settings", businessHandler.GetSettingsHandler())

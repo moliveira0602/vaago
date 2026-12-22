@@ -28,6 +28,8 @@ import {
 } from "@vaggo/ui";
 import { formatCurrency, formatDurationMinutes } from "@vaggo/config";
 import { ShareSection } from "./ShareSection";
+import { OnboardingSection, type OnboardingState } from "./OnboardingSection";
+import { SignupForm } from "./SignupForm";
 import type { AuthUser, BookingStatus } from "@vaggo/types";
 import { ServicesPanel } from "./ServicesPanel";
 import { SchedulePanel } from "./SchedulePanel";
@@ -122,6 +124,21 @@ export function BusinessApp() {
   const role = user?.memberships[0]?.role;
   const isBarber = role === "barber";
   const canManageTeam = role === "owner" || role === "manager";
+  const [onboarding, setOnboarding] = useState<OnboardingState>("loading");
+  const [signupEnabled, setSignupEnabled] = useState(false);
+  const [showSignup, setShowSignup] = useState(false);
+
+  useEffect(() => {
+    if (user || checkingAuth) return;
+    let alive = true;
+    fetch("/api/v1/public/signup/status", { cache: "no-store" })
+      .then((res) => (res.ok ? (res.json() as Promise<{ enabled: boolean }>) : null))
+      .then((data) => alive && setSignupEnabled(Boolean(data?.enabled)))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [user, checkingAuth]);
 
   useEffect(() => {
     fetch("/api/v1/auth/me", { cache: "no-store" })
@@ -451,6 +468,10 @@ export function BusinessApp() {
     );
   }
 
+  if (!user && showSignup) {
+    return <SignupForm onDone={(u) => { setUser(u); setShowSignup(false); setTab("home"); }} onCancel={() => setShowSignup(false)} />;
+  }
+
   if (!user) {
     return (
       <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center px-6 py-10">
@@ -476,6 +497,11 @@ export function BusinessApp() {
               Entrar
             </Button>
           </form>
+          {signupEnabled ? (
+            <button type="button" onClick={() => setShowSignup(true)} className="mt-4 min-h-[44px] w-full text-center text-[14px] font-semibold underline">
+              Ainda não tens conta? Cria a tua barbearia
+            </button>
+          ) : null}
           <DemoAccess<AuthUser> kind="business" onLoggedIn={setUser} />
         </div>
       </main>
@@ -533,7 +559,11 @@ export function BusinessApp() {
       <main className="px-5 pt-5">
       <TabTransition tabKey={tab} order={["home","agenda","customers","services","more","team","hours","reports"].indexOf(tab)} className="space-y-5">
         {notice ? <p role="status" className="rounded-[12px] bg-[var(--color-surface)] p-3 text-[13px] text-[var(--color-success)]">{notice}</p> : null}
-        {tab === "home" ? (
+        {tab === "home" && canManageTeam ? (
+          <OnboardingSection refreshKey={tab} onNavigate={setTab} onState={setOnboarding} />
+        ) : null}
+        {/* O convite para instalar só aparece depois da configuração inicial (ou a quem não a faz: barbeiros). */}
+        {tab === "home" && (!canManageTeam || onboarding === "error" || (typeof onboarding === "object" && onboarding.coreDone)) ? (
           <InstallPrompt
             storageKey="vaago:install:business"
             title="Instala a Vaago Gestão"

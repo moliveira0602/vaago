@@ -95,33 +95,10 @@ func (s *Service) LoginHandler() http.HandlerFunc {
 
 		s.limiter.reset(limitKey)
 		s.accountLimiter.reset(email)
-		rawToken, tokenHash, err := security.GenerateToken(32)
-		if err != nil {
+		if err := s.StartSession(r.Context(), w, r, userID); err != nil {
 			http.Error(w, `{"error":"erro ao iniciar sessão"}`, http.StatusInternalServerError)
 			return
 		}
-		expiresAt := time.Now().UTC().Add(7 * 24 * time.Hour)
-
-		_, err = s.pool.Exec(r.Context(),
-			`INSERT INTO sessions (user_id, token_hash, user_agent, expires_at) VALUES ($1, $2, $3, $4)`,
-			userID, tokenHash, r.UserAgent(), expiresAt,
-		)
-		if err != nil {
-			http.Error(w, `{"error":"erro ao guardar sessão"}`, http.StatusInternalServerError)
-			return
-		}
-
-		_, _ = s.pool.Exec(r.Context(), `UPDATE users SET last_login_at = now() WHERE id = $1`, userID)
-
-		http.SetCookie(w, &http.Cookie{
-			Name:     SessionCookieName,
-			Value:    rawToken,
-			Path:     "/",
-			HttpOnly: true,
-			Secure:   s.cookieSecure,
-			SameSite: http.SameSiteLaxMode,
-			Expires:  expiresAt,
-		})
 
 		user, err := s.loadUser(r.Context(), userID)
 		if err != nil {
@@ -132,6 +109,36 @@ func (s *Service) LoginHandler() http.HandlerFunc {
 		_ = json.NewEncoder(w).Encode(user)
 	}
 }
+
+// StartSession cria a sessão do utilizador e define o cookie. É usada no login e no registo autónomo,
+// para haver um único sítio onde se emitem sessões.
+func (s *Service) StartSession(ctx context.Context, w http.ResponseWriter, r *http.Request, userID uuid.UUID) error {
+	rawToken, tokenHash, err := security.GenerateToken(32)
+	if err != nil {
+		return err
+	}
+	expiresAt := time.Now().UTC().Add(7 * 24 * time.Hour)
+	if _, err := s.pool.Exec(ctx,
+		`INSERT INTO sessions (user_id, token_hash, user_agent, expires_at) VALUES ($1, $2, $3, $4)`,
+		userID, tokenHash, r.UserAgent(), expiresAt,
+	); err != nil {
+		return err
+	}
+	_, _ = s.pool.Exec(ctx, `UPDATE users SET last_login_at = now() WHERE id = $1`, userID)
+	http.SetCookie(w, &http.Cookie{
+		Name:     SessionCookieName,
+		Value:    rawToken,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   s.cookieSecure,
+		SameSite: http.SameSiteLaxMode,
+		Expires:  expiresAt,
+	})
+	return nil
+}
+
+// ClientIP devolve o IP do pedido (o middleware já normaliza RemoteAddr).
+func ClientIP(r *http.Request) string { return clientIP(r) }
 
 func (s *Service) LogoutHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -283,7 +290,7 @@ func (s *Service) loadUser(ctx context.Context, userID uuid.UUID) (*User, error)
 		FROM tenant_memberships tm
 		JOIN tenants t ON t.id = tm.tenant_id
 		LEFT JOIN professionals p ON p.tenant_id = tm.tenant_id AND p.user_id = tm.user_id AND p.is_active = true
-		WHERE tm.user_id = $1 AND tm.is_active = true AND t.status = 'active'
+		WHERE tm.user_id = $1 AND tm.is_active = true AND t.status IN ('active', 'onboarding')
 	`, userID)
 	if err != nil {
 		return nil, err

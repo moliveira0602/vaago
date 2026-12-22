@@ -30,7 +30,13 @@ export function ShareSection() {
     };
   }, []);
 
+  // Regista o passo "Partilhar o link ou o QR Code" do onboarding (só uma vez por sessão).
+  function markShared() {
+    void fetch("/api/v1/business/onboarding/shared", { method: "POST" }).catch(() => undefined);
+  }
+
   async function copy(text: string, message: string) {
+    markShared();
     try {
       await navigator.clipboard.writeText(text);
       setNotice(message);
@@ -63,6 +69,7 @@ export function ShareSection() {
           href={share.whatsappUrl}
           target="_blank"
           rel="noopener noreferrer"
+          onClick={markShared}
           className="inline-flex min-h-[44px] items-center justify-center rounded-[14px] border border-[var(--color-border,#d7dbd3)] text-[14px] font-semibold"
         >
           WhatsApp
@@ -71,6 +78,7 @@ export function ShareSection() {
           href={share.facebookUrl}
           target="_blank"
           rel="noopener noreferrer"
+          onClick={markShared}
           className="inline-flex min-h-[44px] items-center justify-center rounded-[14px] border border-[var(--color-border,#d7dbd3)] text-[14px] font-semibold"
         >
           Facebook
@@ -83,7 +91,7 @@ export function ShareSection() {
         <img src={share.qrPath} width={120} height={120} alt={`QR Code da página ${share.slug}`} className="h-[120px] w-[120px] rounded-[12px] bg-white" />
         <div className="space-y-1 text-[13px] text-[var(--color-text-secondary)]">
           <p>Imprime o QR Code e coloca-o na montra ou no balcão.</p>
-          <a href={share.qrPath} download={`${share.slug}-qr.png`} className="font-semibold text-[var(--color-text)] underline">Transferir QR Code</a>
+          <a href={share.qrPath} download={`${share.slug}-qr.png`} onClick={markShared} className="font-semibold text-[var(--color-text)] underline">Transferir QR Code</a>
         </div>
       </div>
       <p role="status" aria-live="polite" className="min-h-[18px] text-[13px] font-semibold">{notice}</p>

@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/vaggo/backend/internal/auth"
 	"github.com/vaggo/backend/internal/bookings"
+	"github.com/vaggo/backend/internal/onboarding"
 	"github.com/vaggo/backend/internal/publicpage"
 )
 
@@ -62,11 +63,13 @@ type Handler struct {
 	broker      *SSEBroker
 	bookings    *bookings.Service // aceitação de marcações (envia email + push ao cliente)
 	publicPages publicpage.Config // endereços públicos (página, marcação, QR)
+	checker     *onboarding.Checker
 }
 
 // WithPublicPages define os endereços públicos usados na partilha da página da barbearia.
 func (h *Handler) WithPublicPages(cfg publicpage.Config) *Handler {
 	h.publicPages = cfg
+	h.checker = onboarding.NewChecker(cfg.BaseDomain)
 	return h
 }
 
@@ -77,7 +80,7 @@ func (h *Handler) WithBookings(svc *bookings.Service) *Handler {
 }
 
 func NewHandler(pool *pgxpool.Pool, broker *SSEBroker) *Handler {
-	return &Handler{pool: pool, broker: broker}
+	return &Handler{pool: pool, broker: broker, checker: onboarding.NewChecker("localhost")}
 }
 
 type accessScope struct {
