@@ -3,8 +3,10 @@ package business
 import (
 	"encoding/json"
 	"net/http"
+	"time"
 
 	"github.com/vaggo/backend/internal/auth"
+	"github.com/vaggo/backend/internal/entitlements"
 )
 
 type settingsPayload struct {
@@ -65,5 +67,24 @@ func (h *Handler) UpdateSettingsHandler() http.HandlerFunc {
 			return
 		}
 		writeBrandingJSON(w, http.StatusOK, req)
+	}
+}
+
+// GetSubscriptionHandler devolve o plano da barbearia e a utilização dos limites (qualquer perfil de gestão).
+func (h *Handler) GetSubscriptionHandler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := resolveAuthorizedTenant(r)
+		if !ok || !canManageAccess(scope.role) {
+			writeBrandingJSON(w, http.StatusForbidden, map[string]string{"error": "sem permissão para ver a subscrição"})
+			return
+		}
+		e, err := entitlements.Load(r.Context(), h.pool, scope.tenantID, time.Now())
+		if err != nil {
+			writeBrandingJSON(w, http.StatusInternalServerError, map[string]string{"error": "erro ao carregar a subscrição"})
+			return
+		}
+		var active int
+		_ = h.pool.QueryRow(r.Context(), `SELECT count(*) FROM professionals WHERE tenant_id = $1 AND is_active = true`, scope.tenantID).Scan(&active)
+		writeBrandingJSON(w, http.StatusOK, map[string]any{"entitlements": e, "usage": map[string]int{"activeProfessionals": active}})
 	}
 }

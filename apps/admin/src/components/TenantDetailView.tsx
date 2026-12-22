@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import { Button, LogoUploader, Skeleton, StatusBadge } from "@vaggo/ui";
+import { SubscriptionSection } from "./SubscriptionSection";
 import { api, BOOKING_STATUS_LABEL, formatDateTime, formatEuro, STATUS_LABEL, type TenantDetail } from "../lib/api";
 
 type Section = "services" | "team" | "bookings" | "customers";
@@ -81,6 +82,8 @@ export function TenantDetailView({ id, onBack }: { id: string; onBack: () => voi
           ))}
         </div>
       </section>
+
+      <SubscriptionSection tenantId={id} />
 
       <div role="tablist" aria-label="Dados da barbearia" className="flex flex-wrap gap-2">
         {SECTIONS.map((s) => (

@@ -63,13 +63,20 @@ export function ReportsPanel() {
   const [report, setReport] = useState<Report | null>(null);
   const [reviews, setReviews] = useState<Reviews | null>(null);
   const [error, setError] = useState(false);
+  const [notInPlan, setNotInPlan] = useState(false);
 
   useEffect(() => {
     let alive = true;
     setReport(null);
     fetch(`/api/v1/business/reports?days=${days}`, { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("falha"))))
-      .then((d: Report) => alive && (setReport(d), setError(false)))
+      .then((r) => {
+        if (r.status === 402) {
+          if (alive) setNotInPlan(true);
+          return Promise.reject(new Error("plano"));
+        }
+        return r.ok ? r.json() : Promise.reject(new Error("falha"));
+      })
+      .then((d: Report) => alive && (setReport(d), setError(false), setNotInPlan(false)))
       .catch(() => alive && setError(true));
     return () => { alive = false; };
   }, [days]);
@@ -104,7 +111,9 @@ export function ReportsPanel() {
         ))}
       </div>
 
-      {error ? (
+      {notInPlan ? (
+        <EmptyState title="Relatórios não incluídos no seu plano" description="Passe para o plano Studio ou superior para ver os relatórios de atividade." />
+      ) : error ? (
         <EmptyState title="Não foi possível carregar os relatórios" description="Tente novamente dentro de instantes." />
       ) : !report ? (
         <div className="space-y-3"><Skeleton className="h-28 w-full" /><Skeleton className="h-44 w-full" /></div>

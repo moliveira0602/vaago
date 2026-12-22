@@ -1,21 +1,23 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Building2, Flag, LayoutDashboard, LogOut, ScrollText } from "lucide-react";
+import { Building2, CreditCard, Flag, LayoutDashboard, LogOut, ScrollText } from "lucide-react";
 import { Button, InstallApp, Skeleton, VaagoLogo, TabTransition } from "@vaggo/ui";
 import type { AuthUser } from "@vaggo/types";
 import { api } from "../lib/api";
 import { AuditPanel } from "./AuditPanel";
 import { FlagsPanel } from "./FlagsPanel";
+import { PlansPanel } from "./PlansPanel";
 import { LoginScreen } from "./LoginScreen";
 import { OverviewPanel } from "./OverviewPanel";
 import { TenantsPanel } from "./TenantsPanel";
 
-type Tab = "overview" | "tenants" | "flags" | "audit";
+type Tab = "overview" | "tenants" | "plans" | "flags" | "audit";
 
 const TABS: Array<{ id: Tab; label: string; icon: typeof Flag }> = [
   { id: "overview", label: "Visão geral", icon: LayoutDashboard },
   { id: "tenants", label: "Estabelecimentos", icon: Building2 },
+  { id: "plans", label: "Planos", icon: CreditCard },
   { id: "flags", label: "Funcionalidades", icon: Flag },
   { id: "audit", label: "Auditoria", icon: ScrollText },
 ];
@@ -93,6 +95,7 @@ export function AdminApp() {
         <TabTransition tabKey={tab} order={TABS.findIndex((t) => t.id === tab)}>
         {tab === "overview" ? <OverviewPanel /> : null}
         {tab === "tenants" ? <TenantsPanel /> : null}
+        {tab === "plans" ? <PlansPanel /> : null}
         {tab === "flags" ? <FlagsPanel /> : null}
         {tab === "audit" ? <AuditPanel /> : null}
         </TabTransition>

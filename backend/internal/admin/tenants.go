@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/vaggo/backend/internal/auth"
+	"github.com/vaggo/backend/internal/entitlements"
 	"github.com/vaggo/backend/internal/security"
 	"github.com/vaggo/backend/internal/tenants"
 )
@@ -40,6 +41,8 @@ func (h *Handler) CreateTenantHandler() http.HandlerFunc {
 		OwnerName     string   `json:"ownerName"`
 		OwnerEmail    string   `json:"ownerEmail"`
 		OwnerPassword string   `json:"ownerPassword"`
+		PlanKey       string   `json:"planKey"`     // por defeito: solo
+		CampaignKey   string   `json:"campaignKey"` // opcional (ex.: founders)
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		actor, ok := auth.UserFromContext(r.Context())
@@ -133,6 +136,26 @@ func (h *Handler) CreateTenantHandler() http.HandlerFunc {
 				fail(err)
 				return
 			}
+		}
+		planKey := strings.TrimSpace(req.PlanKey)
+		if planKey == "" {
+			planKey = "solo"
+		}
+		trialDays := 30
+		if c := strings.TrimSpace(req.CampaignKey); c != "" {
+			if camp, err := entitlements.LoadCampaign(ctx, tx, c, time.Now()); err == nil {
+				trialDays = camp.TrialDays
+			}
+		}
+		if err := entitlements.Assign(ctx, tx, entitlements.AssignInput{
+			TenantID: tenantID, PlanKey: planKey, Status: "trialing", TrialDays: trialDays, CampaignKey: strings.TrimSpace(req.CampaignKey),
+		}, time.Now()); err != nil {
+			if errors.Is(err, entitlements.ErrUnknownPlan) || errors.Is(err, entitlements.ErrCampaignClosed) || errors.Is(err, entitlements.ErrNotEligible) {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			fail(err)
+			return
 		}
 		for i, d := range domains {
 			if _, err := tx.Exec(ctx, `INSERT INTO tenant_domains (tenant_id, domain, is_primary, verified_at) VALUES ($1, $2, $3, now())`, tenantID, d, i == 0); err != nil {

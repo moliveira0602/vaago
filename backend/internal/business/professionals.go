@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/vaggo/backend/internal/auth"
+	"github.com/vaggo/backend/internal/entitlements"
 )
 
 type professionalInput struct {
@@ -23,6 +24,16 @@ func (in *professionalInput) valid() bool {
 	in.Name = strings.TrimSpace(in.Name)
 	in.Specialty = strings.TrimSpace(in.Specialty)
 	return in.IsActive != nil && len([]rune(in.Name)) > 0 && len([]rune(in.Name)) <= 120 && len([]rune(in.Specialty)) <= 160
+}
+
+// writeLimitError traduz erros de limite do plano numa resposta 402 clara; outros erros são 500.
+func writeLimitError(w http.ResponseWriter, err error) {
+	var limit entitlements.ProfessionalLimitError
+	if errors.As(err, &limit) {
+		http.Error(w, fmt.Sprintf(`{"error":"o seu plano permite até %d profissionais ativos","code":"plan_limit"}`, limit.Limit), http.StatusPaymentRequired)
+		return
+	}
+	http.Error(w, `{"error":"erro ao validar o plano"}`, http.StatusInternalServerError)
 }
 
 func (h *Handler) CreateProfessionalHandler() http.HandlerFunc {
@@ -66,6 +77,12 @@ func (h *Handler) saveProfessional(create bool) http.HandlerFunc {
 			return
 		}
 		defer func() { _ = tx.Rollback(r.Context()) }()
+		if create && *in.IsActive {
+			if lerr := entitlements.CheckCanActivateProfessional(r.Context(), tx, scope.tenantID); lerr != nil {
+				writeLimitError(w, lerr)
+				return
+			}
+		}
 		if create {
 			err = tx.QueryRow(r.Context(), `
 				INSERT INTO professionals (tenant_id, location_id, name, specialty, is_active)
@@ -82,6 +99,12 @@ func (h *Handler) saveProfessional(create bool) http.HandlerFunc {
 			if errors.Is(err, pgx.ErrNoRows) {
 				http.Error(w, `{"error":"profissional não encontrado"}`, http.StatusNotFound)
 				return
+			}
+			if err == nil && !wasActive && *in.IsActive {
+				if lerr := entitlements.CheckCanActivateProfessional(r.Context(), tx, scope.tenantID); lerr != nil {
+					writeLimitError(w, lerr)
+					return
+				}
 			}
 			if err == nil && wasActive && !*in.IsActive {
 				var hasFutureBookings bool

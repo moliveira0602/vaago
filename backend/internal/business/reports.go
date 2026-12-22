@@ -2,10 +2,13 @@ package business
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/vaggo/backend/internal/entitlements"
 )
 
 type reportDay struct {
@@ -47,6 +50,14 @@ func (h *Handler) ReportsHandler() http.HandlerFunc {
 		scope, ok := resolveAuthorizedTenant(r)
 		if !ok {
 			http.Error(w, `{"error":"sem acesso ao estabelecimento"}`, http.StatusForbidden)
+			return
+		}
+		if err := entitlements.RequireFeature(r.Context(), h.pool, scope.tenantID, entitlements.FeatureActivityReports); err != nil {
+			if errors.Is(err, entitlements.ErrFeatureNotIncluded) {
+				http.Error(w, `{"error":"os relatórios de atividade não estão incluídos no seu plano","code":"plan_feature"}`, http.StatusPaymentRequired)
+				return
+			}
+			http.Error(w, `{"error":"erro ao validar o plano"}`, http.StatusInternalServerError)
 			return
 		}
 		days, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("days")))

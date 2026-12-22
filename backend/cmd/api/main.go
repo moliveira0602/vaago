@@ -23,6 +23,7 @@ import (
 	"github.com/vaggo/backend/internal/catalog"
 	"github.com/vaggo/backend/internal/config"
 	"github.com/vaggo/backend/internal/database"
+	"github.com/vaggo/backend/internal/entitlements"
 	"github.com/vaggo/backend/internal/push"
 	"github.com/vaggo/backend/internal/recovery"
 	"github.com/vaggo/backend/internal/security"
@@ -125,6 +126,7 @@ func main() {
 			r.Use(tenants.TenantMiddleware(tenantRepo, cfg.PlatformBaseDomain, cfg.AllowDevTenantHeader))
 			r.Get("/public/tenant", tenants.PublicProfileHandler(tenantRepo))
 			r.Get("/public/manifest.webmanifest", tenants.PublicManifestHandler(tenantRepo))
+			r.Get("/public/plans", entitlements.PublicPlansHandler(pool))
 			r.Get("/public/services", catalogHandler.ListPublicServices())
 			r.Get("/public/professionals", catalogHandler.ListPublicProfessionals())
 			r.Get("/public/availability", bookingHandler.GetPublicAvailability())
@@ -164,6 +166,7 @@ func main() {
 			r.Get("/business/reviews", businessHandler.ReviewsHandler())
 			r.Get("/business/branding", businessHandler.GetBrandingHandler())
 			r.Get("/business/settings", businessHandler.GetSettingsHandler())
+			r.Get("/business/subscription", businessHandler.GetSubscriptionHandler())
 			r.Put("/business/settings", businessHandler.UpdateSettingsHandler())
 			r.Put("/business/branding/logo", businessHandler.SetLogoHandler())
 			r.Delete("/business/branding/logo", businessHandler.DeleteLogoHandler())
@@ -196,6 +199,11 @@ func main() {
 				r.Patch("/admin/tenants/{id}/status", adminHandler.UpdateTenantStatusHandler())
 				r.Put("/admin/tenants/{id}/logo", adminHandler.SetTenantLogoHandler())
 				r.Delete("/admin/tenants/{id}/logo", adminHandler.DeleteTenantLogoHandler())
+				r.Get("/admin/plans", adminHandler.ListPlansHandler())
+				r.Put("/admin/plans/{key}", adminHandler.UpdatePlanHandler())
+				r.Put("/admin/campaigns/{key}", adminHandler.UpdateCampaignHandler())
+				r.Get("/admin/tenants/{id}/subscription", adminHandler.GetTenantSubscriptionHandler())
+				r.Put("/admin/tenants/{id}/subscription", adminHandler.SetTenantSubscriptionHandler())
 				r.Get("/admin/flags", adminHandler.ListFlagsHandler())
 				r.Post("/admin/flags", adminHandler.CreateFlagHandler())
 				r.Put("/admin/flags/{key}", adminHandler.SetFlagHandler())
