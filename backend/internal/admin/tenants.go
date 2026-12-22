@@ -320,7 +320,7 @@ func (h *Handler) TenantDetailHandler() http.HandlerFunc {
 			!collect(`SELECT c.full_name, c.phone_e164, count(b.id) FILTER (WHERE b.status = 'completed'),
 				COALESCE(sum(b.total_price_cents) FILTER (WHERE b.status = 'completed'), 0)
 				FROM customers c LEFT JOIN bookings b ON b.customer_id = c.id
-				WHERE c.tenant_id = $1 GROUP BY c.id ORDER BY max(b.starts_at) DESC NULLS LAST, c.full_name LIMIT 100`, func(r pgx.Rows) error {
+				WHERE c.tenant_id = $1 AND c.erased_at IS NULL GROUP BY c.id ORDER BY max(b.starts_at) DESC NULLS LAST, c.full_name LIMIT 100`, func(r pgx.Rows) error {
 				var c detailCustomer
 				err := r.Scan(&c.Name, &c.Phone, &c.Bookings, &c.SpentCents)
 				out.Customers = append(out.Customers, c)

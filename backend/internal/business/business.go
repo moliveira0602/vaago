@@ -228,10 +228,29 @@ func (h *Handler) AgendaHandler() http.HandlerFunc {
 		dayStart := target.UTC()
 		dayEnd := target.AddDate(0, 0, 1).UTC()
 
+		// Vistas semana e mês: intervalo from..to (inclusivo), no máximo 42 dias.
+		fromStr, toStr := strings.TrimSpace(r.URL.Query().Get("from")), strings.TrimSpace(r.URL.Query().Get("to"))
+		if fromStr != "" || toStr != "" {
+			from, errFrom := time.ParseInLocation("2006-01-02", fromStr, loc)
+			to, errTo := time.ParseInLocation("2006-01-02", toStr, loc)
+			if errFrom != nil || errTo != nil || to.Before(from) {
+				http.Error(w, `{"error":"intervalo inválido"}`, http.StatusBadRequest)
+				return
+			}
+			// Por datas, não por duração: a mudança de hora faz um dia ter 23 ou 25 horas.
+			if to.After(from.AddDate(0, 0, 41)) {
+				http.Error(w, `{"error":"o intervalo máximo é de 42 dias"}`, http.StatusBadRequest)
+				return
+			}
+			dayStart = from.UTC()
+			dayEnd = to.AddDate(0, 0, 1).UTC()
+			dateStr = fromStr
+		}
+
 		rows, err := h.pool.Query(r.Context(), `
 			SELECT b.id, b.reference_code, b.status::text, b.starts_at, b.ends_at,
 			       b.total_duration_minutes, b.total_price_cents,
-			       c.full_name, c.phone_e164, p.id, p.name,
+			       c.full_name, CASE WHEN c.erased_at IS NULL THEN c.phone_e164 ELSE '' END, p.id, p.name,
 			       COALESCE(array_agg(bs.service_name_snapshot) FILTER (WHERE bs.id IS NOT NULL), '{}')
 			FROM bookings b
 			JOIN customers c ON c.tenant_id = b.tenant_id AND c.id = b.customer_id
@@ -393,7 +412,7 @@ func (h *Handler) CustomersHandler() http.HandlerFunc {
 			       MAX(b.starts_at)
 			FROM customers c
 			LEFT JOIN bookings b ON b.tenant_id = c.tenant_id AND b.customer_id = c.id
-			WHERE c.tenant_id = $1
+			WHERE c.tenant_id = $1 AND c.erased_at IS NULL
 			GROUP BY c.id
 			ORDER BY c.created_at DESC
 			LIMIT 100

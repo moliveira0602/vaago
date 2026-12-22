@@ -11,6 +11,7 @@ import {
   DAY_MS, EMPTY_INSTALL_STATE, nextVisitState, parseInstallState, parseVisitState,
   shouldOfferInstall, VISIT_GAP_MS, withDismissal, withInstalled,
 } from "../../packages/ui/src/installPolicy.ts";
+import { addDays, addMonths, daysBetween, groupByDay, localDay, mondayOf, rangeFor, shiftDate } from "../../apps/business/src/components/agendaDates.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const APPS = ["customer", "business", "admin"];
@@ -452,4 +453,70 @@ test("home: o proxy do domínio principal só abre o preçário e o estado do re
   const ht = read("deploy/vps/htaccess-home");
   assert.match(ht, /RewriteRule \^api\/v1\/public\/\(plans\|signup\/status\)\$ \/_api\.php \[L\]/);
   assert.doesNotMatch(ht, /RewriteRule \^api\/v1\/\(?\.\*/);
+});
+
+// ---------------------------------------------------------------- agenda: vistas semana e mês
+test("agenda: a semana vai de segunda a domingo", () => {
+  assert.equal(mondayOf("2026-12-22"), "2026-12-21"); // terça
+  assert.equal(mondayOf("2026-12-21"), "2026-12-21"); // segunda
+  assert.equal(mondayOf("2026-12-27"), "2026-12-21"); // domingo pertence à semana que acaba nele
+  assert.deepEqual(rangeFor("week", "2026-12-27"), { from: "2026-12-21", to: "2026-12-27" });
+  assert.deepEqual(rangeFor("day", "2026-12-22"), { from: "2026-12-22", to: "2026-12-22" });
+});
+
+test("agenda: o mês pede segunda a domingo e nunca mais de 42 dias", () => {
+  for (let m = 0; m < 36; m++) {
+    const date = addMonths("2026-01-01", m);
+    const { from, to } = rangeFor("month", date);
+    const days = daysBetween(from, to);
+    assert.equal(mondayOf(from), from, `começa a uma segunda (${date})`);
+    assert.equal(days.length % 7, 0, `semanas completas (${date})`);
+    assert.ok(days.length >= 28 && days.length <= 42, `${days.length} dias em ${date}`);
+    assert.ok(days.includes(`${date.slice(0, 7)}-01`) && days.includes(addDays(addMonths(`${date.slice(0, 7)}-01`, 1), -1)), `cobre o mês de ${date}`);
+  }
+  // fevereiro de 2027 começa a uma segunda e acaba a um domingo: 4 semanas certas
+  assert.deepEqual(rangeFor("month", "2027-02-10"), { from: "2027-02-01", to: "2027-02-28" });
+  // agosto de 2026 começa a um sábado: 6 semanas, o limite do servidor
+  const aug = rangeFor("month", "2026-08-15");
+  assert.equal(daysBetween(aug.from, aug.to).length, 42);
+});
+
+test("agenda: navegação entre meses não salta mês nos fins de mês", () => {
+  assert.equal(addMonths("2026-01-31", 1), "2026-02-28");
+  assert.equal(addMonths("2028-01-31", 1), "2028-02-29"); // ano bissexto
+  assert.equal(addMonths("2026-03-31", -1), "2026-02-28");
+  assert.equal(addMonths("2026-12-15", 1), "2027-01-15");
+  assert.equal(addMonths("2026-01-15", -1), "2025-12-15");
+  assert.equal(shiftDate("month", "2026-10-31", 1).slice(0, 7), "2026-11");
+  assert.equal(shiftDate("week", "2026-12-28", -1), "2026-12-21");
+  assert.equal(shiftDate("day", "2026-12-31", 1), "2027-01-01");
+});
+
+test("agenda: as marcações agrupam-se pelo dia do fuso da barbearia, não pelo UTC", () => {
+  // 23:30 UTC de 30/jun já é 00:30 de 1/jul em Lisboa (verão, UTC+1)
+  assert.equal(localDay("2026-06-30T23:30:00Z", "Europe/Lisbon"), "2026-07-01");
+  assert.equal(localDay("2026-06-30T23:30:00Z", "UTC"), "2026-06-30");
+  // no inverno Lisboa coincide com UTC
+  assert.equal(localDay("2026-12-31T23:30:00Z", "Europe/Lisbon"), "2026-12-31");
+  const groups = groupByDay(
+    [{ startsAt: "2026-06-30T23:30:00Z", id: "c" }, { startsAt: "2026-06-30T10:00:00Z", id: "a" }, { startsAt: "2026-06-30T09:00:00Z", id: "b" }],
+    "Europe/Lisbon",
+  );
+  assert.deepEqual([...groups.keys()].sort(), ["2026-06-30", "2026-07-01"]);
+  assert.deepEqual(groups.get("2026-06-30").map((x) => x.id), ["b", "a"], "ordenadas por hora");
+});
+
+test("agenda: o mês de outubro (mudança de hora) continua a caber no limite do servidor", () => {
+  const { from, to } = rangeFor("month", "2026-10-20");
+  assert.deepEqual({ from, to }, { from: "2026-09-28", to: "2026-11-01" });
+  assert.ok(daysBetween(from, to).length <= 42);
+});
+
+test("RGPD: os botões de exportar e eliminar existem e a eliminação pede confirmação", () => {
+  const panel = read("apps/business/src/components/CustomersPanel.tsx");
+  assert.match(panel, /\/business\/customers\/\$\{customer\.id\}\/export/);
+  assert.match(panel, /\/business\/customers\/\$\{customer\.id\}\/erase/);
+  assert.match(panel, /setConfirming\(true\)/, "a eliminação passa por um passo de confirmação");
+  assert.match(panel, /Não dá para desfazer/);
+  assert.match(panel, /method: "POST"/);
 });

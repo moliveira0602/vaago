@@ -35,6 +35,8 @@ import type { AuthUser, BookingStatus } from "@vaggo/types";
 import { ServicesPanel } from "./ServicesPanel";
 import { SchedulePanel } from "./SchedulePanel";
 import { AgendaPanel } from "./AgendaPanel";
+import { AgendaRange } from "./AgendaRange";
+import { rangeFor, type AgendaView } from "./agendaDates";
 import { CustomersPanel } from "./CustomersPanel";
 import { ReportsPanel } from "./ReportsPanel";
 import { QUICK_ACTION, STATUS_LABELS, STATUS_TONE, formatTime, type AgendaBooking, type CustomerRow } from "./domain";
@@ -95,7 +97,12 @@ export function BusinessApp() {
   // Dados operacionais
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [agendaDate, setAgendaDate] = useState(() => todayInTimezone("Europe/Lisbon"));
-  const [agenda, setAgenda] = useState<AgendaBooking[]>([]);
+  const [agendaView, setAgendaView] = useState<AgendaView>("day");
+  // Cada resposta traz a chave do pedido: dados de outro dia/vista nunca aparecem como se fossem os atuais.
+  const [agendaData, setAgendaData] = useState<{ key: string; bookings: AgendaBooking[] }>({ key: "", bookings: [] });
+  const agendaKey = `${agendaView}:${agendaDate}`;
+  const agenda = agendaData.key === agendaKey ? agendaData.bookings : [];
+  const agendaLoading = agendaData.key !== agendaKey;
   const [customers, setCustomers] = useState<CustomerRow[]>([]);
   const [selectedBooking, setSelectedBooking] = useState<AgendaBooking | null>(null);
   const [updatingStatus, setUpdatingStatus] = useState(false);
@@ -165,12 +172,15 @@ export function BusinessApp() {
   }, []);
 
   const loadAgenda = useCallback(async () => {
-    const res = await fetch(`/api/v1/business/agenda?date=${agendaDate}`, { cache: "no-store" });
+    const { from, to } = rangeFor(agendaView, agendaDate);
+    const query = agendaView === "day" ? `date=${agendaDate}` : `from=${from}&to=${to}`;
+    const key = `${agendaView}:${agendaDate}`;
+    const res = await fetch(`/api/v1/business/agenda?${query}`, { cache: "no-store" });
     if (res.ok) {
       const data = (await res.json()) as { bookings: AgendaBooking[] };
-      setAgenda(data.bookings);
+      setAgendaData({ key, bookings: data.bookings });
     }
-  }, [agendaDate]);
+  }, [agendaDate, agendaView]);
 
   const loadCustomers = useCallback(async () => {
     const res = await fetch("/api/v1/business/customers", { cache: "no-store" });
@@ -258,9 +268,13 @@ export function BusinessApp() {
   useEffect(() => {
     if (!user) return;
     void loadDashboard();
-    void loadAgenda();
     if (!isBarber) void loadCustomers();
-  }, [user, isBarber, loadDashboard, loadAgenda, loadCustomers]);
+  }, [user, isBarber, loadDashboard, loadCustomers]);
+
+  // A agenda recarrega ao mudar de dia ou de vista; o resto não precisa.
+  useEffect(() => {
+    if (user) void loadAgenda();
+  }, [user, loadAgenda]);
 
   useEffect(() => {
     if ((tab === "team" || tab === "services" || tab === "hours") && canManageTeam) void loadProfessionals();
@@ -324,7 +338,7 @@ export function BusinessApp() {
     setUser(null);
     setTab("home");
     setDashboard(null);
-    setAgenda([]);
+    setAgendaData({ key: "", bookings: [] });
     setCustomers([]);
     setProfessionals([]);
     setSelectedBooking(null);
@@ -640,20 +654,49 @@ export function BusinessApp() {
         ) : null}
 
         {tab === "agenda" ? (
-          <AgendaPanel
-            bookings={agenda}
-            date={agendaDate}
-            today={todayInTimezone(timezone)}
-            timezone={timezone}
-            isBarber={isBarber}
-            busyId={quickBusyId}
-            onDateChange={setAgendaDate}
-            onOpen={(item) => { setActionError(null); setSelectedBooking(item); }}
-            onAdvance={(item) => { const q = QUICK_ACTION[item.status]; if (q) void quickAdvance(item.id, q.next); }}
-          />
+          <div className="space-y-4">
+            <div role="group" aria-label="Vista da agenda" className="grid grid-cols-3 gap-1 rounded-full bg-[var(--color-surface-secondary)] p-1">
+              {([["day", "Dia"], ["week", "Semana"], ["month", "Mês"]] as const).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={agendaView === id}
+                  onClick={() => setAgendaView(id)}
+                  className={`min-h-[40px] rounded-full text-[14px] font-semibold transition-colors ${agendaView === id ? "bg-[var(--color-surface)] shadow-[var(--shadow-sm)]" : "text-[var(--color-text-secondary)]"}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {agendaView === "day" ? (
+              <AgendaPanel
+                bookings={agenda}
+                date={agendaDate}
+                today={todayInTimezone(timezone)}
+                timezone={timezone}
+                isBarber={isBarber}
+                busyId={quickBusyId}
+                onDateChange={setAgendaDate}
+                onOpen={(item) => { setActionError(null); setSelectedBooking(item); }}
+                onAdvance={(item) => { const q = QUICK_ACTION[item.status]; if (q) void quickAdvance(item.id, q.next); }}
+              />
+            ) : (
+              <AgendaRange
+                view={agendaView}
+                date={agendaDate}
+                today={todayInTimezone(timezone)}
+                timezone={timezone}
+                bookings={agenda}
+                loading={agendaLoading}
+                onDateChange={setAgendaDate}
+                onOpenDay={(iso) => { setAgendaDate(iso); setAgendaView("day"); }}
+                onOpen={(item) => { setActionError(null); setSelectedBooking(item); }}
+              />
+            )}
+          </div>
         ) : null}
 
-        {tab === "customers" && !isBarber ? <CustomersPanel customers={customers} /> : null}
+        {tab === "customers" && !isBarber ? <CustomersPanel customers={customers} onErased={() => { void loadCustomers(); void loadAgenda(); }} /> : null}
 
         {tab === "services" && canManageTeam ? (
           <ServicesPanel professionals={professionals.filter((p) => p.isActive)} />

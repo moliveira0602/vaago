@@ -190,6 +190,8 @@ func main() {
 			r.Get("/business/agenda", businessHandler.AgendaHandler())
 			r.Patch("/business/bookings/{id}/status", businessHandler.UpdateBookingStatusHandler())
 			r.Get("/business/customers", businessHandler.CustomersHandler())
+			r.Get("/business/customers/{id}/export", businessHandler.ExportCustomerHandler())
+			r.Post("/business/customers/{id}/erase", businessHandler.EraseCustomerHandler())
 			r.Get("/business/reports", businessHandler.ReportsHandler())
 			r.Get("/business/reviews", businessHandler.ReviewsHandler())
 			r.Get("/business/branding", businessHandler.GetBrandingHandler())
