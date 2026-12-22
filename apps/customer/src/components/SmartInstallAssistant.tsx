@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Bell, CheckCircle2, ExternalLink, Share, Smartphone } from "lucide-react";
-import { BottomSheet, Button, StatusBadge } from "@vaggo/ui";
+import { BottomSheet, Button, StatusBadge, trackEvent } from "@vaggo/ui";
 
 type AssistantState =
   | "checking"
@@ -148,6 +148,7 @@ export function SmartInstallAssistant({
       const saved = (await saveRes.json()) as { subscriptionId: string };
       setSubscriptionId(saved.subscriptionId);
       setState("active");
+      trackEvent("push_enabled");
     } catch {
       setMessage("Ocorreu um erro ao configurar os lembretes neste dispositivo.");
     } finally {

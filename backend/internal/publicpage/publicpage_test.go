@@ -75,7 +75,7 @@ func TestRenderEscapesNameAndKeepsSingleScript(t *testing.T) {
 		`<link rel="canonical" href="https://vaago.online/b/barbearia-lisboa">`,
 		`og:locale" content="pt_PT"`,
 		`name="robots" content="index,follow`,
-		`href="https://barbearia-lisboa.vaago.online/"`,
+		`href="https://barbearia-lisboa.vaago.online/?src=pagina"`,
 		`Fechado`,
 		`09:00–13:00, 14:00–19:00`,
 	} {

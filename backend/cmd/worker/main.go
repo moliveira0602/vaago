@@ -10,6 +10,7 @@ import (
 
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/vaggo/backend/internal/analytics"
 	"github.com/vaggo/backend/internal/bookings"
 	"github.com/vaggo/backend/internal/config"
 	"github.com/vaggo/backend/internal/database"
@@ -61,13 +62,14 @@ func main() {
 	river.AddWorker(workers, &staffnotify.BookingEventWorker{N: staffNotifier})
 	river.AddWorker(workers, &staffnotify.DirectWorker{N: staffNotifier})
 	river.AddWorker(workers, &staffnotify.TrialCheckWorker{N: staffNotifier})
+	river.AddWorker(workers, &analytics.PurgeWorker{Store: analytics.NewStore(pool), Logger: logger})
 
 	riverClient, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
 		Queues: map[string]river.QueueConfig{
 			river.QueueDefault: {MaxWorkers: 20},
 		},
 		Workers:      workers,
-		PeriodicJobs: staffnotify.PeriodicJobs(),
+		PeriodicJobs: append(staffnotify.PeriodicJobs(), analytics.PeriodicJobs()...),
 	})
 	if err != nil {
 		logger.Error("worker: falha ao inicializar cliente River", "error", err)

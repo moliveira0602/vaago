@@ -116,6 +116,11 @@ func (r *Repository) GetPublicProfile(ctx context.Context, tenantID uuid.UUID) (
 	return &p, nil
 }
 
+// ContextWithTenant devolve um contexto com a barbearia já resolvida (usado por testes e por rotas internas).
+func ContextWithTenant(ctx context.Context, t *Tenant) context.Context {
+	return context.WithValue(ctx, tenantContextKey, t)
+}
+
 func FromContext(ctx context.Context) (*Tenant, bool) {
 	t, ok := ctx.Value(tenantContextKey).(*Tenant)
 	return t, ok && t != nil

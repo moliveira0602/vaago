@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -160,5 +161,47 @@ func TestIntegrationSitemapAndRobots(t *testing.T) {
 		if !strings.Contains(robots, want) {
 			t.Errorf("robots.txt sem %q", want)
 		}
+	}
+}
+
+// A visita só conta se for um browser a pedir a página: robots, pré-visualizações e Do Not Track ficam de fora.
+func TestIntegrationPageViewRecording(t *testing.T) {
+	pool := testPool(t)
+	slug := seed(t, pool, "active", true)
+	got := make(chan string, 8)
+	h := NewHandler(pool, Config{BaseDomain: "vaago.online"}, slog.Default()).WithViewRecorder(
+		func(_ context.Context, s string) { got <- s },
+		func(ua string) bool { return strings.Contains(strings.ToLower(ua), "bot") || ua == "" },
+	)
+	r := chi.NewRouter()
+	r.Get("/b/{slug}", h.PageHandler())
+	do := func(ua string, hdr map[string]string) {
+		req := httptest.NewRequest(http.MethodGet, "/b/"+slug, nil)
+		req.Header.Set("User-Agent", ua)
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != 200 {
+			t.Fatalf("página: %d", rec.Code)
+		}
+	}
+	do("Googlebot/2.1", nil)
+	do("Mozilla/5.0 iPhone", map[string]string{"DNT": "1"})
+	do("Mozilla/5.0 iPhone", map[string]string{"Sec-GPC": "1"})
+	do("Mozilla/5.0 iPhone", nil)
+	select {
+	case s := <-got:
+		if s != slug {
+			t.Fatalf("slug registado: %q", s)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("a visita de um browser não foi registada")
+	}
+	select {
+	case s := <-got:
+		t.Fatalf("visita a mais registada (%q): robots e opt-outs não contam", s)
+	case <-time.After(300 * time.Millisecond):
 	}
 }

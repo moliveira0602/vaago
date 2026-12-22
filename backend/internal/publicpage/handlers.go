@@ -2,6 +2,7 @@ package publicpage
 
 import (
 	"bytes"
+	"context"
 	"encoding/xml"
 	"errors"
 	"log/slog"
@@ -29,6 +30,34 @@ type Handler struct {
 	mu    sync.Mutex
 	pages map[string]cached
 	ttl   time.Duration
+
+	// onView (opcional) regista uma visita à página; é chamado fora do pedido e nunca o atrasa.
+	onView func(ctx context.Context, slug string)
+	views  chan struct{}
+	isBot  func(string) bool
+}
+
+// WithViewRecorder liga a contagem de visitas (sem dados pessoais; ignora robots e pré-visualizações).
+func (h *Handler) WithViewRecorder(fn func(ctx context.Context, slug string), isBot func(string) bool) *Handler {
+	h.onView, h.isBot = fn, isBot
+	h.views = make(chan struct{}, 16) // limita a concorrência: o excesso descarta-se em vez de acumular
+	return h
+}
+
+func (h *Handler) recordView(r *http.Request, slug string, isBot func(string) bool) {
+	if h.onView == nil || r.Method != http.MethodGet || isBot(r.UserAgent()) || r.Header.Get("DNT") == "1" || r.Header.Get("Sec-GPC") == "1" {
+		return
+	}
+	select {
+	case h.views <- struct{}{}:
+		go func() {
+			defer func() { <-h.views }()
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			h.onView(ctx, slug)
+		}()
+	default:
+	}
 }
 
 func NewHandler(pool *pgxpool.Pool, cfg Config, logger *slog.Logger) *Handler {
@@ -101,6 +130,7 @@ func (h *Handler) PageHandler() http.HandlerFunc {
 		w.Header().Set("Cache-Control", "public, max-age=300, stale-while-revalidate=600")
 		w.Header().Set("Content-Language", "pt-PT")
 		_, _ = w.Write(body)
+		h.recordView(r, slug, h.isBot)
 	}
 }
 

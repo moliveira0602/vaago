@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Building2, CreditCard, Flag, LayoutDashboard, LogOut, ScrollText } from "lucide-react";
+import { BarChart3, Building2, CreditCard, Flag, LayoutDashboard, LogOut, ScrollText } from "lucide-react";
 import { Button, InstallApp, Skeleton, VaagoLogo, TabTransition } from "@vaggo/ui";
 import type { AuthUser } from "@vaggo/types";
 import { api } from "../lib/api";
+import { AnalyticsPanel } from "./AnalyticsPanel";
 import { AuditPanel } from "./AuditPanel";
 import { FlagsPanel } from "./FlagsPanel";
 import { PlansPanel } from "./PlansPanel";
@@ -12,10 +13,11 @@ import { LoginScreen } from "./LoginScreen";
 import { OverviewPanel } from "./OverviewPanel";
 import { TenantsPanel } from "./TenantsPanel";
 
-type Tab = "overview" | "tenants" | "plans" | "flags" | "audit";
+type Tab = "overview" | "metrics" | "tenants" | "plans" | "flags" | "audit";
 
 const TABS: Array<{ id: Tab; label: string; icon: typeof Flag }> = [
   { id: "overview", label: "Visão geral", icon: LayoutDashboard },
+  { id: "metrics", label: "Métricas", icon: BarChart3 },
   { id: "tenants", label: "Estabelecimentos", icon: Building2 },
   { id: "plans", label: "Planos", icon: CreditCard },
   { id: "flags", label: "Funcionalidades", icon: Flag },
@@ -94,6 +96,7 @@ export function AdminApp() {
       <main className="mt-8">
         <TabTransition tabKey={tab} order={TABS.findIndex((t) => t.id === tab)}>
         {tab === "overview" ? <OverviewPanel /> : null}
+        {tab === "metrics" ? <AnalyticsPanel /> : null}
         {tab === "tenants" ? <TenantsPanel /> : null}
         {tab === "plans" ? <PlansPanel /> : null}
         {tab === "flags" ? <FlagsPanel /> : null}

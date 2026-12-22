@@ -250,3 +250,79 @@ test("visitas: uma sessão conta uma vez e só volta a contar passados 30 minuto
   assert.equal(v.count, 2);
   assert.equal(parseVisitState("lixo"), null);
 });
+
+// ---------------------------------------------------------------- analytics (sem dados pessoais)
+import {
+  buildPayload, configureAnalytics, detectPlatform, isTrackingAllowed, newFlowId, sourceFromSearch, trackEvent,
+} from "../../packages/ui/src/analytics.ts";
+
+test("analytics: respeita Do Not Track e Global Privacy Control", () => {
+  assert.equal(isTrackingAllowed(undefined), false);
+  assert.equal(isTrackingAllowed({ doNotTrack: "1" }), false);
+  assert.equal(isTrackingAllowed({ globalPrivacyControl: true }), false);
+  assert.equal(isTrackingAllowed({ doNotTrack: "0" }), true);
+  assert.equal(isTrackingAllowed({}), true);
+});
+
+test("analytics: payload só leva campos da lista de permissões", () => {
+  const flow = newFlowId();
+  assert.match(flow, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  const step = buildPayload("booking_step", { step: 3, flowId: flow, source: "page", durationS: 5 }, "ios");
+  assert.deepEqual(step, { name: "booking_step", platform: "ios", flowId: flow, source: "page", step: 3 });
+  const done = buildPayload("booking_done", { flowId: flow, durationS: 94.6, source: "direct", step: 2 }, "android");
+  assert.deepEqual(done, { name: "booking_done", platform: "android", flowId: flow, source: "direct", durationS: 95 });
+  // Em eventos simples nada de extra segue, mesmo que seja passado.
+  assert.deepEqual(buildPayload("install_shown", { flowId: flow, step: 1, source: "page" }, "desktop"), { name: "install_shown", platform: "desktop" });
+  assert.deepEqual(buildPayload("push_enabled", {}, "ios", "business"), { name: "push_enabled", platform: "ios", app: "business" });
+});
+
+test("analytics: plataforma e origem", () => {
+  assert.equal(detectPlatform({ userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)" }), "ios");
+  assert.equal(detectPlatform({ userAgent: "Mozilla/5.0 (Macintosh)", platform: "MacIntel", maxTouchPoints: 5 }), "ios");
+  assert.equal(detectPlatform({ userAgent: "Mozilla/5.0 (Linux; Android 14)" }), "android");
+  assert.equal(detectPlatform({ userAgent: "Mozilla/5.0 (Windows NT 10.0)" }), "desktop");
+  assert.equal(detectPlatform({ userAgent: "" }), "other");
+  assert.equal(sourceFromSearch("?src=pagina"), "page");
+  assert.equal(sourceFromSearch("?src=outra"), "direct");
+  assert.equal(sourceFromSearch(""), "direct");
+});
+
+test("analytics: trackEvent não envia sem configuração nem com opt-out; não guarda nada no dispositivo", async () => {
+  const calls = [];
+  const storage = { touched: false };
+  const trap = new Proxy({}, { get() { storage.touched = true; return () => undefined; } });
+  Object.defineProperty(globalThis, "navigator", { value: { userAgent: "Mozilla/5.0 (iPhone)", doNotTrack: null }, configurable: true, writable: true });
+  globalThis.fetch = (url, init) => { calls.push({ url, init }); return Promise.resolve({ ok: true }); };
+  globalThis.localStorage = trap;
+  globalThis.sessionStorage = trap;
+  globalThis.document = { get cookie() { storage.touched = true; return ""; }, set cookie(_v) { storage.touched = true; } };
+
+  trackEvent("install_shown"); // sem endpoint configurado
+  assert.equal(calls.length, 0);
+
+  configureAnalytics({ endpoint: "/api/v1/public/analytics" });
+  trackEvent("install_shown");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "/api/v1/public/analytics");
+  assert.equal(calls[0].init.credentials, "omit");
+  assert.equal(calls[0].init.keepalive, true);
+  assert.deepEqual(JSON.parse(calls[0].init.body), { name: "install_shown", platform: "ios" });
+
+  globalThis.navigator = { userAgent: "x", doNotTrack: "1" };
+  trackEvent("install_shown");
+  globalThis.navigator = { userAgent: "x", globalPrivacyControl: true };
+  trackEvent("install_shown");
+  assert.equal(calls.length, 1, "com DNT/GPC nada é enviado");
+
+  globalThis.navigator = { userAgent: "x" };
+  globalThis.fetch = () => Promise.reject(new Error("rede em baixo"));
+  assert.doesNotThrow(() => trackEvent("push_enabled")); // falhas de rede nunca chegam ao utilizador
+  assert.equal(storage.touched, false, "a medição não pode tocar em cookies nem em localStorage/sessionStorage");
+  configureAnalytics({ endpoint: null });
+});
+
+test("analytics: a app de Superadmin não ativa a medição", () => {
+  assert.doesNotMatch(read("apps/admin/src/app/layout.tsx"), /PwaProvider analytics=/);
+  assert.match(read("apps/customer/src/app/layout.tsx"), /PwaProvider analytics="customer"/);
+  assert.match(read("apps/business/src/app/layout.tsx"), /PwaProvider analytics="business"/);
+});

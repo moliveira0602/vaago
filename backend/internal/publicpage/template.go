@@ -81,7 +81,7 @@ footer{padding:8px 0 40px;text-align:center;font-size:13px;color:var(--muted)}
         {{if .RatingText}}<p class="sub">★ {{.RatingText}}</p>{{end}}
       </div>
     </div>
-    <a class="cta" href="{{.BookingURL}}">Marcar agora</a>
+    <a class="cta" href="{{.BookingURL}}?src=pagina">Marcar agora</a>
     <p class="note">Sem instalar nada. Escolhes o serviço, o profissional e o horário.</p>
   </div>
 </header>

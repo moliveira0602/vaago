@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Image from "next/image";
 import {
   ArrowLeft,
@@ -27,6 +27,9 @@ import {
   StaggerList,
   StaggerItem,
   InstallPrompt,
+  currentSource,
+  newFlowId,
+  trackEvent,
   TabTransition,
   useOnline,
 } from "@vaggo/ui";
@@ -147,6 +150,21 @@ export function BookingFlow() {
 
   // Confirmação (Ecrã 06)
   const online = useOnline();
+  // Medição do funil, sem dados pessoais: o identificador do fluxo só existe em memória (ver @vaggo/ui analytics).
+  const flowIdRef = useRef("");
+  const flowStartRef = useRef<number | null>(null);
+  const prevStepRef = useRef<Step>(1);
+  useEffect(() => {
+    const prev = prevStepRef.current;
+    prevStepRef.current = step;
+    if (!flowIdRef.current || (step === 1 && prev === 6)) {
+      flowIdRef.current = newFlowId(); // nova marcação na mesma visita = novo fluxo
+      flowStartRef.current = null;
+    }
+    if (step >= 2 && step <= 5 && flowStartRef.current === null) flowStartRef.current = Date.now();
+    if (step <= 5) trackEvent("booking_step", { step, flowId: flowIdRef.current, source: currentSource() });
+  }, [step]);
+
   const [confirmed, setConfirmed] = useState<BookingCreatedResponse | null>(null);
   const [confirmedServiceNames, setConfirmedServiceNames] = useState<string[]>([]);
   const [handoffInput, setHandoffInput] = useState("");
@@ -330,6 +348,11 @@ export function BookingFlow() {
         marketingOptIn: parsed.data.marketingOptIn,
       });
       setConfirmed(res);
+      trackEvent("booking_done", {
+        flowId: flowIdRef.current,
+        durationS: (Date.now() - (flowStartRef.current ?? Date.now())) / 1000,
+        source: currentSource(),
+      });
       setRescheduledNotice(false);
       setConfirmedServiceNames(selectedServices.map((service) => service.name));
       if (tenant) saveBookingAccess(tenant.id, res.referenceCode, res.accessToken);

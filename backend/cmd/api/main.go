@@ -16,6 +16,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/vaggo/backend/internal/admin"
+	"github.com/vaggo/backend/internal/analytics"
 	"github.com/vaggo/backend/internal/auth"
 	"github.com/vaggo/backend/internal/availability"
 	"github.com/vaggo/backend/internal/bookings"
@@ -126,7 +127,10 @@ func main() {
 	})
 
 	// Páginas públicas das barbearias (HTML para pessoas e motores de pesquisa), fora de /api/v1.
-	pagesHandler := publicpage.NewHandler(pool, publicpage.Config{BaseDomain: cfg.PlatformBaseDomain}, logger)
+	analyticsStore := analytics.NewStore(pool)
+	analyticsHandler := analytics.NewHandler(analyticsStore)
+	pagesHandler := publicpage.NewHandler(pool, publicpage.Config{BaseDomain: cfg.PlatformBaseDomain}, logger).
+		WithViewRecorder(func(ctx context.Context, slug string) { _ = analyticsStore.RecordPageView(ctx, slug) }, analytics.IsBot)
 	r.Get("/b/{slug}", pagesHandler.PageHandler())
 	r.Head("/b/{slug}", pagesHandler.PageHandler())
 	r.Get("/b/{slug}/logo", pagesHandler.LogoHandler())
@@ -139,6 +143,7 @@ func main() {
 	r.Route("/api/v1", func(r chi.Router) {
 		// Preçário: público e sem barbearia (alimenta a landing da Vaago).
 		r.Get("/public/plans", entitlements.PublicPlansHandler(pool))
+		r.Post("/public/analytics/platform", analyticsHandler.PlatformHandler())
 		// Registo autónomo de barbearias (fora do grupo de tenant: ainda não há barbearia). Desligado por defeito.
 		signup := onboarding.NewSignup(pool, authSvc, mailer.New(mailer.Config{Host: cfg.SMTPHost, Port: cfg.SMTPPort, User: cfg.SMTPUser, Password: cfg.SMTPPassword, From: cfg.SMTPFrom, FromName: "Vaago"}), cfg.NotifyEmail, cfg.PlatformBaseDomain, logger)
 		r.Get("/public/signup/status", signup.StatusHandler())
@@ -165,6 +170,7 @@ func main() {
 			r.Get("/public/push/vapid-key", pushGateway.VAPIDPublicKeyHandler())
 			r.Post("/public/push/subscriptions", pushGateway.RegisterSubscriptionHandler())
 			r.Post("/public/push/test", pushGateway.SendTestNotificationHandler())
+			r.Post("/public/analytics", analyticsHandler.TenantHandler())
 		})
 
 		// Autenticação administrativa (Business & Superadmin)
@@ -238,6 +244,7 @@ func main() {
 				r.Put("/admin/campaigns/{key}", adminHandler.UpdateCampaignHandler())
 				r.Get("/admin/tenants/{id}/subscription", adminHandler.GetTenantSubscriptionHandler())
 				r.Put("/admin/tenants/{id}/subscription", adminHandler.SetTenantSubscriptionHandler())
+				r.Get("/admin/analytics", adminHandler.AnalyticsHandler())
 				r.Get("/admin/flags", adminHandler.ListFlagsHandler())
 				r.Post("/admin/flags", adminHandler.CreateFlagHandler())
 				r.Put("/admin/flags/{key}", adminHandler.SetFlagHandler())

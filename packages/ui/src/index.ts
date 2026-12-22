@@ -11,3 +11,4 @@ export * from "./AppPreloader";
 export * from "./pwa";
 export * from "./InstallPrompt";
 export * from "./installPolicy";
+export * from "./analytics";

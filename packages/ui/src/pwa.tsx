@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { Wifi, WifiOff } from "lucide-react";
+import { configureAnalytics, CUSTOMER_ENDPOINT, PLATFORM_ENDPOINT, trackEvent } from "./analytics";
 
 // Next.js substitui process.env.NODE_ENV no build; a declaração evita depender de @types/node neste pacote.
 declare const process: { env: { NODE_ENV?: string } };
@@ -50,10 +51,16 @@ export function useOnline(): boolean {
  * Registo do service worker, aviso de atualização, aviso de ligação e captura do evento de instalação.
  * Montar uma única vez no layout de cada app.
  */
-export function PwaProvider() {
+export function PwaProvider({ analytics }: { analytics?: "customer" | "business" } = {}) {
   const online = useOnline();
   const [waiting, setWaiting] = useState<ServiceWorker | null>(null);
   const [justBack, setJustBack] = useState(false);
+
+  // Medição sem dados pessoais (ver analytics.ts). A app de Superadmin não a ativa.
+  useEffect(() => {
+    if (analytics === "customer") configureAnalytics({ endpoint: CUSTOMER_ENDPOINT });
+    if (analytics === "business") configureAnalytics({ endpoint: PLATFORM_ENDPOINT, app: "business" });
+  }, [analytics]);
 
   // Instalação: o evento dispara cedo e só uma vez, por isso é guardado aqui.
   useEffect(() => {
@@ -63,6 +70,7 @@ export function PwaProvider() {
       window.dispatchEvent(new Event(INSTALLABLE_EVENT));
     };
     const onInstalled = () => {
+      trackEvent("pwa_installed");
       clearDeferredInstallPrompt();
       window.dispatchEvent(new Event(INSTALLED_EVENT));
     };

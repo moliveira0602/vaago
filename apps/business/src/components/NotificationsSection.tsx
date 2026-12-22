@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Button } from "@vaggo/ui";
+import { Button, trackEvent } from "@vaggo/ui";
 
 type Prefs = { BookingsPush: boolean; BookingsEmail: boolean; AccountEmail: boolean; MarketingEmail: boolean };
 type HistoryItem = { title: string; event: string; channel: "push" | "email"; status: "pending" | "sent" | "failed" | "skipped"; skipReason?: string; createdAt: string };
@@ -93,6 +93,7 @@ export function NotificationsSection() {
       });
       if (!res.ok) throw new Error(String(res.status));
       setHereSubscribed(true);
+      trackEvent("push_enabled");
       setNotice("Notificações ativadas neste dispositivo.");
       await load();
     } catch {

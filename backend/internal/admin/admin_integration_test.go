@@ -117,6 +117,7 @@ func newAdminEnv(t *testing.T) *adminEnv {
 		r.Post("/admin/flags", h.CreateFlagHandler())
 		r.Put("/admin/flags/{key}", h.SetFlagHandler())
 		r.Get("/admin/audit", h.AuditHandler())
+		r.Get("/admin/analytics", h.AnalyticsHandler())
 		r.Post("/admin/tenants", h.CreateTenantHandler())
 		r.Get("/admin/tenants/{id}", h.TenantDetailHandler())
 		r.Put("/admin/tenants/{id}/logo", h.SetTenantLogoHandler())

@@ -47,7 +47,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="pt-PT" className={jakarta.variable}>
       <body className="min-h-dvh bg-[var(--color-background)] text-[var(--color-text-primary)]">
         <AppPreloader />
-        <PwaProvider />
+        <PwaProvider analytics="customer" />
         {children}
       </body>
     </html>

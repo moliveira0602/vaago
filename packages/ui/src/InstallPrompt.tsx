@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, PlusSquare, Share } from "lucide-react";
+import { trackEvent } from "./analytics";
 import { BottomSheet } from "./BottomSheet";
 import { Button } from "./Button";
 import {
@@ -75,6 +76,7 @@ export function InstallPrompt({ storageKey, title, description, benefits, accept
   const [ios, setIos] = useState(false);
   const [eligible, setEligible] = useState(false);
   const [sheet, setSheet] = useState(false);
+  const shownRef = useRef(false);
 
   useEffect(() => {
     if (isStandalone()) return;
@@ -104,6 +106,7 @@ export function InstallPrompt({ storageKey, title, description, benefits, accept
   }, [storageKey]);
 
   async function accept() {
+    trackEvent("install_accepted");
     if (deferred) {
       await deferred.prompt();
       const { outcome } = await deferred.userChoice;
@@ -120,7 +123,15 @@ export function InstallPrompt({ storageKey, title, description, benefits, accept
     if (ios) setSheet(true);
   }
 
-  if (!eligible || (!deferred && !ios)) return null;
+  const visible = eligible && (Boolean(deferred) || ios);
+  useEffect(() => {
+    if (visible && !shownRef.current) {
+      shownRef.current = true;
+      trackEvent("install_shown"); // só quando o convite aparece de facto
+    }
+  }, [visible]);
+
+  if (!visible) return null;
 
   return (
     <>
@@ -141,7 +152,7 @@ export function InstallPrompt({ storageKey, title, description, benefits, accept
           <Button size="md" variant="primary" onClick={() => void accept()} className="sm:flex-1">
             {acceptLabel}
           </Button>
-          <Button size="md" variant="secondary" onClick={dismiss}>
+          <Button size="md" variant="secondary" onClick={() => { trackEvent("install_dismissed"); dismiss(); }}>
             {dismissLabel}
           </Button>
         </div>
