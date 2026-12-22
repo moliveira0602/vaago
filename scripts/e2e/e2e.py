@@ -44,7 +44,7 @@ def sql(query):
 
 def reset(approval=False):
     sql("DELETE FROM bookings; DELETE FROM customers;")
-    sql(f"UPDATE tenant_settings SET require_booking_approval = {'true' if approval else 'false'}, shop_status = NULL, shop_status_message = '', shop_status_until = NULL WHERE tenant_id = (SELECT id FROM tenants WHERE slug = 'e2e-barber')")
+    sql(f"UPDATE tenant_settings SET require_booking_approval = {'true' if approval else 'false'}, messages_enabled = true, shop_status = NULL, shop_status_message = '', shop_status_until = NULL WHERE tenant_id = (SELECT id FROM tenants WHERE slug = 'e2e-barber')")
 
 
 def login_owner(page):
@@ -781,7 +781,178 @@ def t_marcar_em_janela_de_computador(ctx):
     check(overflow <= 1, f"scroll horizontal indesejado no ecrã grande ({overflow}px)")
 
 
-TESTS = [t_cliente_marca_e_a_gestao_ve, t_horario_ocupado_nao_deixa_marcar_duas_vezes, t_marcacoes_simultaneas_so_uma_ganha, t_limite_de_pedidos_por_ip,
+
+# =============================================================== mensagens e pedidos de horário
+def open_inbox(owner):
+    """Abre a caixa Mensagens pelo ícone do cabeçalho."""
+    owner.get_by_role("button", name=re.compile(r"^Mensagens")).first.click()
+    owner.wait_for_selector("section[aria-label='Mensagens']", timeout=10000)
+
+
+def open_saved_ticket(page):
+    """Depois de recarregar, a app abre na página inicial: o bilhete guardado abre pelo ícone da última marcação."""
+    page.get_by_role("button", name=re.compile("Ver a última marcação")).click()
+    page.get_by_role("button", name=re.compile("Falar com a barbearia")).wait_for(timeout=15000)
+
+
+def t_pedido_de_horario_proposta_e_aceite(ctx):
+    """O cliente pede um horário (sem escolher no calendário), a barbearia propõe e o cliente aceita com um toque."""
+    reset(approval=True)  # mesmo com aprovação manual, um horário proposto pela barbearia fica logo confirmado
+    owner = ctx().new_page()
+    login_owner(owner)
+
+    customer = ctx().new_page()
+    customer.goto(CUSTOMER + "/", wait_until="networkidle")
+    customer.get_by_role("button", name=re.compile("Pede um horário")).click()
+    form = customer.get_by_role("form", name="Pedido de horário")
+    form.wait_for(timeout=10000)
+    check(form.get_by_role("button", name=SERVICE_CUT).count() >= 1, f"o formulário devia listar os serviços: {form.inner_text()[:300]!r}")
+    form.get_by_role("button", name=SERVICE_CUT).first.click()
+    form.get_by_role("button", name="À tarde").click()
+    form.locator("#req-note").fill("Só posso depois das 17h")
+    form.locator("#req-name").fill("Rita Pedido")
+    form.locator("#req-phone").fill("+351911000901")
+    form.locator("#req-email").fill("rita.pedido@example.test")
+    form.get_by_role("button", name="Enviar pedido").click()
+    customer.wait_for_selector("text=O teu pedido de horário", timeout=15000)
+    check(customer.locator("text=Só posso depois das 17h").count() >= 1, "o pedido devia aparecer na conversa do cliente")
+    check(int(sql("SELECT count(*) FROM conversations WHERE kind = 'request'")) == 1, "devia existir 1 pedido")
+    check(count() == 0, "um pedido ainda não é uma marcação")
+
+    # A barbearia é avisada dentro da app, sem recarregar nem procurar no calendário.
+    owner.wait_for_selector("[role=alert]:has-text('Mensagem nova')", timeout=25000)
+    check(owner.get_by_role("button", name=re.compile(r"Mensagens, 1 por ler")).count() == 1, "o ícone do cabeçalho devia ter o contador")
+    owner.locator("[role=alert]:has-text('Mensagem nova')").get_by_role("button", name="Ver").click()
+    owner.wait_for_selector("text=Rita Pedido", timeout=10000)
+    owner.locator("button:has-text('Rita Pedido')").first.click()
+    owner.wait_for_selector("text=Só posso depois das 17h", timeout=10000)
+    check(owner.locator("text=ao fim do dia").count() == 0 and owner.locator("text=à tarde").count() >= 1, "devia mostrar a altura do dia pedida")
+
+    # Propor um horário: dia +3, primeiro horário livre.
+    owner.get_by_role("button", name="Propor horários").click()
+    sheet = owner.locator("[role=dialog]").last
+    sheet.locator("input[type=date]").fill(str(day(3)))
+    sheet.locator("button[aria-pressed]").first.wait_for(timeout=15000)
+    sheet.locator("button[aria-pressed]").first.click()
+    sheet.get_by_role("button", name=re.compile(r"^Enviar 1 horário")).click()
+    owner.wait_for_selector("text=à espera do cliente", timeout=15000)
+    owner.screenshot(path="/tmp/e2e-inbox-barbearia.png")  # para inspeção visual
+    check(int(sql("SELECT count(*) FROM slot_proposals WHERE status = 'open'")) == 1, "devia haver 1 proposta aberta")
+
+    # O cliente (que voltou mais tarde) vê a resposta e aceita com um toque.
+    customer.reload(wait_until="networkidle")
+    customer.get_by_role("button", name=re.compile("O teu pedido de horário")).click()
+    customer.get_by_role("button", name="Aceitar este horário").wait_for(timeout=15000)
+    customer.screenshot(path="/tmp/e2e-inbox-cliente.png")  # para inspeção visual
+    customer.get_by_role("button", name="Aceitar este horário").click()
+    customer.wait_for_selector("text=Marcação confirmada", timeout=15000)
+    text = customer.locator("body").inner_text().replace("\xa0", " ")
+    check(re.search(r"VG-[A-Z0-9]+", text) is not None, "o bilhete devia ter a referência da marcação")
+    check(count("status = 'confirmed'") == 1, "a marcação aceite devia ficar confirmada, mesmo com aprovação manual")
+    check(int(sql("SELECT count(*) FROM conversations WHERE booking_id IS NOT NULL")) == 1, "a conversa devia ficar ligada à marcação")
+    # O botão de conversa continua no bilhete.
+    check(customer.get_by_role("button", name=re.compile("Falar com a barbearia")).count() == 1, "falta o botão para falar com a barbearia")
+
+
+def t_conversa_da_marcacao_e_aviso_de_atraso(ctx):
+    """Perto da hora, o cliente avisa um atraso com um toque e a barbearia responde com uma resposta pronta."""
+    reset()
+    owner = ctx().new_page()
+    login_owner(owner)
+    customer = ctx().new_page()
+    r = book(customer, 2, "10:00", name="Tiago Atrasado", phone="+351911000902")
+    check(r["ok"], f"marcação: {r['text'][:120]}")
+    # Sem estar perto da hora não há avisos rápidos.
+    customer.get_by_role("button", name=re.compile("Falar com a barbearia")).click()
+    customer.wait_for_selector("text=Ainda não há mensagens", timeout=10000)
+    check(customer.get_by_role("button", name=re.compile("Vou atrasar-me")).count() == 0, "longe da hora não devia haver avisos rápidos")
+    customer.keyboard.press("Escape")
+    # A marcação passa a ser daqui a 1 hora.
+    sql("UPDATE bookings SET starts_at = now() + interval '1 hour', ends_at = now() + interval '90 minutes'")
+    customer.reload(wait_until="networkidle")
+    open_saved_ticket(customer)
+    customer.get_by_role("button", name=re.compile("Falar com a barbearia")).click()
+    customer.get_by_role("button", name="Vou atrasar-me 10 min").click()
+    customer.wait_for_selector("text=10 minutos de atraso", timeout=10000)
+
+    owner.wait_for_selector("[role=alert]:has-text('Mensagem nova')", timeout=25000)
+    owner.locator("[role=alert]:has-text('Mensagem nova')").get_by_role("button", name="Ver").click()
+    owner.locator("button:has-text('Tiago Atrasado')").first.click()
+    owner.wait_for_selector("text=10 minutos de atraso", timeout=10000)
+    owner.get_by_role("button", name="Claro, sem problema. Até já!").click()
+    owner.wait_for_selector("text=Claro, sem problema. Até já!", timeout=10000)
+    customer.reload(wait_until="networkidle")
+    open_saved_ticket(customer)
+    customer.get_by_role("button", name=re.compile("Falar com a barbearia")).click()
+    customer.wait_for_selector("text=Claro, sem problema. Até já!", timeout=15000)
+    # Abrir a conversa conta como ler: o contador de mensagens por ler do cliente fica a zero.
+    check(int(sql("SELECT customer_unread FROM conversations")) == 0, "o cliente leu a resposta")
+    # O push/e-mail ao cliente foi enfileirado sem o texto da mensagem.
+    check(int(sql("SELECT count(*) FROM river_job WHERE kind = 'inbox_customer_notice'")) >= 1, "devia haver aviso ao cliente")
+    check(int(sql("SELECT count(*) FROM river_job WHERE kind = 'inbox_customer_notice' AND args::text LIKE '%sem problema%'")) == 0, "o aviso não pode levar o texto da mensagem")
+
+
+def t_recusar_pedido_bloquear_e_desligar_mensagens(ctx):
+    """A barbearia pode recusar um pedido, bloquear um abusador e desligar as mensagens."""
+    reset()
+    ip = next_ip()
+    status, data = http("POST", CUSTOMER + "/api/v1/public/requests", {
+        "serviceIds": [SERVICE_CUT_ID], "preferredPart": "morning", "note": "Qualquer manhã", "customerName": "Vera Recusada",
+        "customerPhone": "+351911000903", "customerEmail": "", "website": ""}, ip=ip)
+    check(status == 201 and data["referenceCode"].startswith("PD-"), f"pedido por API: {status} {data}")
+    ref, token = data["referenceCode"], data["accessToken"]
+    # Robôs: o campo-isco preenchido responde como se tivesse corrido bem, sem criar nada.
+    status, _ = http("POST", CUSTOMER + "/api/v1/public/requests", {
+        "serviceIds": [SERVICE_CUT_ID], "preferredPart": "any", "note": "x", "customerName": "Robô", "customerPhone": "+351911000999",
+        "customerEmail": "", "website": "http://spam"}, ip=ip)
+    check(int(sql("SELECT count(*) FROM customers WHERE full_name = 'Robô'")) == 0, "o campo-isco não devia criar nada")
+
+    owner = ctx().new_page()
+    login_owner(owner)
+    open_inbox(owner)
+    owner.locator("button:has-text('Vera Recusada')").first.click()
+    # Recusar precisa de dois toques e avisa o cliente.
+    owner.get_by_role("button", name="Não temos horário").click()
+    check(int(sql("SELECT count(*) FROM conversations WHERE status = 'declined'")) == 0, "um toque só não devia recusar")
+    owner.get_by_role("button", name=re.compile("Confirmar: avisar o cliente")).click()
+    owner.wait_for_selector("text=Obrigado pelo contacto", timeout=10000)
+    check(int(sql("SELECT count(*) FROM conversations WHERE status = 'declined'")) == 1, "o pedido devia ficar recusado")
+    status, th = http("GET", f"{CUSTOMER}/api/v1/public/conversations/{ref}", headers={"Authorization": f"Bearer {token}"})
+    check(status == 200 and th["status"] == "declined" and th["canWrite"] is False, f"o cliente devia ver o pedido recusado e fechado: {th}")
+
+    # Bloquear: o cliente deixa de poder escrever e de pedir mais.
+    status, data2 = http("POST", CUSTOMER + "/api/v1/public/requests", {
+        "serviceIds": [SERVICE_CUT_ID], "preferredPart": "evening", "note": "Outra vez", "customerName": "Abel Abusador",
+        "customerPhone": "+351911000904", "customerEmail": "", "website": ""}, ip=next_ip())
+    check(status == 201, f"segundo pedido: {status} {data2}")
+    owner.locator("section[aria-label^='Conversa com'] button:has-text('Mensagens')").first.click()  # seta de voltar à lista
+    owner.locator("button:has-text('Abel Abusador')").first.click()
+    owner.get_by_role("button", name=re.compile("Bloquear cliente")).click()
+    owner.wait_for_selector("text=Cliente bloqueado", timeout=10000)
+    status, _ = http("POST", f"{CUSTOMER}/api/v1/public/conversations/{data2['referenceCode']}/messages", {"body": "olá?"},
+                     headers={"Authorization": f"Bearer {data2['accessToken']}"}, ip=next_ip())
+    check(status == 403, f"o cliente bloqueado não devia poder escrever: {status}")
+
+    # Desligar as mensagens: o cliente deixa de ver «Pedir horário» e a API recusa pedidos novos.
+    owner.get_by_role("button", name="Mais").last.click()
+    box = owner.get_by_role("checkbox", name=re.compile("Receber mensagens e pedidos de horário"))
+    box.wait_for(timeout=10000)
+    box.click()  # controlada: só muda depois de guardar
+    owner.wait_for_function("document.querySelector(\"section[aria-label='Mensagens dos clientes'] input\")?.checked === false", timeout=10000)
+    check(sql("SELECT messages_enabled FROM tenant_settings WHERE tenant_id = (SELECT id FROM tenants WHERE slug = 'e2e-barber')") == "f", "a definição devia ficar desligada")
+    check(sql("SELECT require_booking_approval FROM tenant_settings WHERE tenant_id = (SELECT id FROM tenants WHERE slug = 'e2e-barber')") == "f", "a outra definição não devia mudar")
+    customer = ctx().new_page()
+    customer.goto(CUSTOMER + "/", wait_until="networkidle")
+    check(customer.get_by_role("button", name=re.compile("Pede um horário")).count() == 0, "com as mensagens desligadas não devia haver «Pedir horário»")
+    status, _ = http("POST", CUSTOMER + "/api/v1/public/requests", {
+        "serviceIds": [SERVICE_CUT_ID], "preferredPart": "any", "note": "x", "customerName": "Sem Mensagens", "customerPhone": "+351911000905",
+        "customerEmail": "", "website": ""}, ip=next_ip())
+    check(status == 403, f"pedidos novos com as mensagens desligadas: {status}")
+    # Marcar continua a funcionar.
+    check(book(customer, 4, "10:00", name="Marcar Normal", phone="+351911000906")["ok"], "marcar normalmente não devia depender das mensagens")
+
+
+TESTS = [t_cliente_marca_e_a_gestao_ve, t_pedido_de_horario_proposta_e_aceite, t_conversa_da_marcacao_e_aviso_de_atraso, t_recusar_pedido_bloquear_e_desligar_mensagens, t_horario_ocupado_nao_deixa_marcar_duas_vezes, t_marcacoes_simultaneas_so_uma_ganha, t_limite_de_pedidos_por_ip,
          t_aprovacao_da_barbearia, t_alerta_de_nova_marcacao_e_pendentes_de_qualquer_dia, t_recusar_avisa_o_cliente_com_dois_toques,
          t_aviso_aberta_fechada_chega_ao_cliente, t_cliente_cancela_e_o_horario_volta, t_cliente_reagenda,
          t_formulario_recusa_dados_invalidos_e_aceita_os_validos, t_duplo_clique_em_confirmar_cria_uma_so_marcacao,
@@ -795,7 +966,8 @@ TESTS = [t_cliente_marca_e_a_gestao_ve, t_horario_ocupado_nao_deixa_marcar_duas_
 
 def main():
     only = sys.argv[1] if len(sys.argv) > 1 else ""
-    selected = [t for t in TESTS if only in t.__name__]
+    filtros = [f for f in only.split(",") if f] or [""]  # vários filtros separados por vírgula
+    selected = [t for t in TESTS if any(f in t.__name__ for f in filtros)]
     failed = []
     with sync_playwright() as pw:
         browser = getattr(pw, BROWSER).launch()
@@ -815,7 +987,7 @@ def main():
                 print(f"  ok   {fn.__name__[2:].replace('_', ' ')} ({time.time() - started:.1f}s)")
             except Exception as e:  # noqa: BLE001
                 failed.append(fn.__name__)
-                print(f"  FALHOU {fn.__name__[2:].replace('_', ' ')} ({time.time() - started:.1f}s)\n    {type(e).__name__}: {str(e)[:600]}")
+                print(f"  FALHOU {fn.__name__[2:].replace('_', ' ')} ({time.time() - started:.1f}s)\n    {type(e).__name__}: {str(e)[:1800]}")
                 if not isinstance(e, Failure):
                     traceback.print_exc(limit=3)
                 for i, c in enumerate(contexts):

@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/vaggo/backend/internal/auth"
 	"github.com/vaggo/backend/internal/bookings"
+	"github.com/vaggo/backend/internal/inbox"
 	"github.com/vaggo/backend/internal/onboarding"
 	"github.com/vaggo/backend/internal/publicpage"
 	"github.com/vaggo/backend/internal/staffnotify"
@@ -73,6 +74,7 @@ type Handler struct {
 	checker     *onboarding.Checker
 	staff       *staffnotify.Enqueuer // avisos à equipa em alterações de horário
 	pusher      staffnotify.Pusher    // push de teste e estado da configuração
+	inbox       *inbox.Service        // mensagens e pedidos de horário
 }
 
 // WithStaffNotify liga as notificações à equipa (fila de avisos e envio de push).

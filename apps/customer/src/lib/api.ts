@@ -176,3 +176,92 @@ export async function submitReview(referenceCode: string, token: string, rating:
   });
   await parseJsonOrThrow<unknown>(res);
 }
+
+// ---------------------------------------------------------------------------
+// Mensagens com a barbearia e pedidos de horário (sem conta: referência + token)
+// ---------------------------------------------------------------------------
+
+export interface ProposalView {
+  id: string;
+  professionalId: string;
+  professionalName: string;
+  startsAt: string;
+  status: "open" | "accepted" | "expired" | "withdrawn";
+  expiresAt: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  sender: "customer" | "staff" | "system";
+  kind: "request" | "text" | "quick" | "proposal" | "system";
+  body: string;
+  createdAt: string;
+  proposals?: ProposalView[];
+}
+
+export interface ChatThread {
+  reference: string;
+  kind: "request" | "booking";
+  status: "open" | "booked" | "declined" | "closed";
+  unread: number;
+  messages: ChatMessage[];
+  booking?: { referenceCode: string; status: string; startsAt: string };
+  canWrite: boolean;
+  quickActions?: Array<"late_10" | "late_20" | "arriving">;
+}
+
+export interface TimeRequestPayload {
+  serviceIds: string[];
+  preferredDate?: string;
+  preferredPart: "any" | "morning" | "afternoon" | "evening";
+  note: string;
+  customerName: string;
+  customerPhone: string;
+  customerEmail: string;
+  /** Campo-isco: tem de seguir vazio. */
+  website: string;
+}
+
+const authHeaders = (token: string) => ({ Authorization: `Bearer ${token}` });
+const convUrl = (reference: string) => `/api/v1/public/conversations/${encodeURIComponent(reference)}`;
+
+export async function createTimeRequest(payload: TimeRequestPayload): Promise<{ id: string; referenceCode: string; accessToken: string }> {
+  const res = await fetch("/api/v1/public/requests", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow(res);
+}
+
+export async function fetchChatThread(reference: string, token: string): Promise<ChatThread> {
+  const res = await fetch(convUrl(reference), { cache: "no-store", headers: authHeaders(token) });
+  return parseJsonOrThrow<ChatThread>(res);
+}
+
+async function postChat(reference: string, token: string, path: string, body: Record<string, unknown>): Promise<Response> {
+  const res = await fetch(`${convUrl(reference)}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders(token) },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) await parseJsonOrThrow(res);
+  return res;
+}
+
+export async function sendChatMessage(reference: string, token: string, body: string): Promise<void> {
+  await postChat(reference, token, "/messages", { body });
+}
+
+export async function sendChatQuick(reference: string, token: string, action: string): Promise<void> {
+  await postChat(reference, token, "/quick", { action });
+}
+
+export async function markChatRead(reference: string, token: string): Promise<void> {
+  await postChat(reference, token, "/read", {});
+}
+
+export async function acceptChatProposal(reference: string, token: string, proposalId: string): Promise<{ booking: BookingCreatedResponse }> {
+  const res = await postChat(reference, token, `/proposals/${encodeURIComponent(proposalId)}/accept`, {});
+  return res.json() as Promise<{ booking: BookingCreatedResponse }>;
+}

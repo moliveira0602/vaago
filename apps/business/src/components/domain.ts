@@ -65,3 +65,72 @@ export const QUICK_ACTION: Partial<Record<BookingStatus, { next: BookingStatus; 
 export function formatTime(iso: string, timezone: string): string {
   return new Intl.DateTimeFormat("pt-PT", { hour: "2-digit", minute: "2-digit", timeZone: timezone }).format(new Date(iso));
 }
+
+// --- Mensagens e pedidos de horário ---------------------------------------
+
+export interface InboxSummary {
+  /** Conversas com mensagens por ler. */
+  unread: number;
+  /** Pedidos de horário ainda por resolver. */
+  openRequests: number;
+}
+
+export interface InboxItem {
+  id: string;
+  kind: "request" | "booking";
+  status: "open" | "booked" | "declined" | "closed";
+  reference: string;
+  customerName: string;
+  customerPhone: string;
+  services: string[];
+  professionalName: string;
+  unread: number;
+  lastMessage: string;
+  lastSender: "customer" | "staff" | "system";
+  lastMessageAt: string;
+  bookingStatus?: string;
+  bookingStartsAt?: string;
+}
+
+export interface InboxProposal {
+  id: string;
+  professionalId: string;
+  professionalName: string;
+  startsAt: string;
+  status: "open" | "accepted" | "expired" | "withdrawn";
+  expiresAt: string;
+}
+
+export interface InboxMessage {
+  id: string;
+  sender: "customer" | "staff" | "system";
+  kind: "request" | "text" | "quick" | "proposal" | "system";
+  body: string;
+  createdAt: string;
+  proposals?: InboxProposal[];
+}
+
+export interface InboxThread {
+  id: string;
+  kind: "request" | "booking";
+  status: "open" | "booked" | "declined" | "closed";
+  reference: string;
+  customerName: string;
+  customerPhone: string;
+  customerBlocked: boolean;
+  services: string[];
+  professionalId?: string;
+  professionalName?: string;
+  preferredDate?: string;
+  preferredPart?: "any" | "morning" | "afternoon" | "evening";
+  messages: InboxMessage[];
+  booking?: { referenceCode: string; status: string; startsAt: string };
+  canPropose: boolean;
+  canWrite: boolean;
+}
+
+export interface InboxSlot {
+  professionalId: string;
+  professionalName: string;
+  startsAt: string;
+}

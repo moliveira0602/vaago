@@ -57,6 +57,7 @@ type Message struct {
 	Tag       string
 	TTL       int            // segundos de validade no serviço push
 	Email     mailer.Message // To é preenchido por destinatário
+	NoEmail   bool           // só push (ex.: mensagens seguidas na mesma conversa)
 }
 
 type Deliverer struct {
@@ -135,7 +136,7 @@ func (d *Deliverer) Deliver(ctx context.Context, tenantID uuid.UUID, baseKey str
 				errs = append(errs, err)
 			}
 		}
-		if emailOn && strings.TrimSpace(rc.Email) != "" {
+		if emailOn && !msg.NoEmail && strings.TrimSpace(rc.Email) != "" {
 			if err := d.deliverOne(ctx, tenantID, baseKey, msg, rc, "email"); err != nil {
 				errs = append(errs, err)
 			}

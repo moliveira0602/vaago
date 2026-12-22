@@ -32,6 +32,14 @@ type exportBooking struct {
 	Review             *exportRev `json:"review,omitempty"`
 }
 
+type exportMessage struct {
+	Conversation string    `json:"conversation"` // referência do pedido ou da marcação
+	From         string    `json:"from"`         // customer | staff | system
+	Kind         string    `json:"kind"`
+	Body         string    `json:"body"`
+	SentAt       time.Time `json:"sentAt"`
+}
+
 type exportRev struct {
 	Rating    int       `json:"rating"`
 	Comment   *string   `json:"comment,omitempty"`
@@ -120,6 +128,24 @@ func (h *Handler) ExportCustomerHandler() http.HandlerFunc {
 			return
 		}
 
+		// Mensagens e pedidos de horário trocados com a barbearia.
+		messages := []exportMessage{}
+		if mrows, err := h.pool.Query(r.Context(), `
+			SELECT COALESCE(c.reference_code, bk.reference_code, ''), m.sender, m.kind, m.body, m.created_at
+			FROM messages m
+			JOIN conversations c ON c.id = m.conversation_id AND c.tenant_id = m.tenant_id
+			LEFT JOIN bookings bk ON bk.tenant_id = c.tenant_id AND bk.id = c.booking_id
+			WHERE c.tenant_id = $1 AND c.customer_id = $2
+			ORDER BY m.created_at, m.id`, scope.tenantID, customerID); err == nil {
+			for mrows.Next() {
+				var m exportMessage
+				if err := mrows.Scan(&m.Conversation, &m.From, &m.Kind, &m.Body, &m.SentAt); err == nil {
+					messages = append(messages, m)
+				}
+			}
+			mrows.Close()
+		}
+
 		var devices, subscriptions int
 		_ = h.pool.QueryRow(r.Context(), `
 			SELECT COUNT(DISTINCT d.id), COUNT(ps.id) FILTER (WHERE ps.is_active)
@@ -141,6 +167,7 @@ func (h *Handler) ExportCustomerHandler() http.HandlerFunc {
 				"marketingConsent": marketing, "marketingConsentAt": marketingAt, "createdAt": createdAt, "updatedAt": updatedAt,
 			},
 			"bookings": bookings,
+			"messages": messages,
 			"notifications": map[string]any{
 				"devices": devices, "activePushSubscriptions": subscriptions,
 				"note": "Os endpoints e chaves de push não são exportados: são credenciais técnicas do dispositivo.",
@@ -213,6 +240,8 @@ func (h *Handler) EraseCustomerHandler() http.HandlerFunc {
 			// Ligações de acesso às marcações deixam de funcionar.
 			{`UPDATE booking_access_tokens SET revoked_at = COALESCE(revoked_at, now())
 			  WHERE tenant_id = $1 AND booking_id IN (SELECT id FROM bookings WHERE tenant_id = $1 AND customer_id = $2)`, []any{scope.tenantID, customerID}},
+			// Mensagens e pedidos de horário (apaga em cascata as mensagens, propostas, acessos e avisos).
+			{`DELETE FROM conversations WHERE tenant_id = $1 AND customer_id = $2`, []any{scope.tenantID, customerID}},
 			// Texto livre que o cliente pode ter escrito.
 			{`UPDATE bookings SET cancellation_reason = NULL WHERE tenant_id = $1 AND customer_id = $2`, []any{scope.tenantID, customerID}},
 			{`UPDATE booking_events SET payload = payload - 'reason'

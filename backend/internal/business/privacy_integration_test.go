@@ -103,6 +103,12 @@ func TestIntegrationCustomerPrivacyAndAgendaRange(t *testing.T) {
 	exec(`INSERT INTO push_subscriptions (tenant_id, device_id, endpoint, endpoint_hash, p256dh_key, auth_key)
 	      VALUES ($1, $2, $3, $4, 'k', 'a')`, tenantID, deviceID, "https://fcm.googleapis.com/fcm/send/"+unique, []byte("hash-"+unique))
 
+	// Mensagens trocadas com o cliente (têm de entrar na exportação e desaparecer na eliminação).
+	convID := uuid.New()
+	exec(`INSERT INTO conversations (id, tenant_id, customer_id, kind, reference_code) VALUES ($1, $2, $3, 'request', $4)`, convID, tenantID, victim, "PD-RG"+unique[:6])
+	exec(`INSERT INTO messages (tenant_id, conversation_id, sender, kind, body) VALUES ($1, $2, 'customer', 'request', 'Pedido de horário: Corte. Falem para 910000000')`, tenantID, convID)
+	exec(`INSERT INTO conversation_tokens (tenant_id, conversation_id, token_hash, expires_at) VALUES ($1, $2, $3, now() + interval '30 days')`, tenantID, convID, []byte("ctok-"+unique))
+
 	authSvc := auth.NewService(pool, false)
 	h := NewHandler(pool, NewSSEBroker()).WithPublicPages(publicpage.Config{BaseDomain: "vaago.online"})
 	router := chi.NewRouter()
@@ -113,6 +119,8 @@ func TestIntegrationCustomerPrivacyAndAgendaRange(t *testing.T) {
 		r.Get("/business/customers", h.CustomersHandler())
 		r.Get("/business/customers/{id}/export", h.ExportCustomerHandler())
 		r.Post("/business/customers/{id}/erase", h.EraseCustomerHandler())
+		r.Get("/business/settings", h.GetSettingsHandler())
+		r.Put("/business/settings", h.UpdateSettingsHandler())
 	})
 	call := func(c *http.Cookie, method, path string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, bytes.NewBufferString(""))
@@ -138,6 +146,32 @@ func TestIntegrationCustomerPrivacyAndAgendaRange(t *testing.T) {
 	exportURL := "/business/customers/" + victim.String() + "/export"
 	eraseURL := "/business/customers/" + victim.String() + "/erase"
 
+	// Definições: cada interruptor muda só o seu campo (o outro não volta ao valor por defeito).
+	exec(`INSERT INTO tenant_settings (tenant_id) VALUES ($1) ON CONFLICT (tenant_id) DO NOTHING`, tenantID)
+	put := func(c *http.Cookie, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPut, "/business/settings", bytes.NewBufferString(body))
+		req.AddCookie(c)
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		return res
+	}
+	if res := put(barber, `{"messagesEnabled":false}`); res.Code != http.StatusForbidden {
+		t.Fatalf("barbeiro alterou as definições: %d", res.Code)
+	}
+	if res := call(owner, http.MethodGet, "/business/settings"); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"messagesEnabled":true`) || !strings.Contains(res.Body.String(), `"requireBookingApproval":false`) {
+		t.Fatalf("definições por defeito: %d %s", res.Code, res.Body.String())
+	}
+	if res := put(owner, `{"requireBookingApproval":true}`); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"messagesEnabled":true`) || !strings.Contains(res.Body.String(), `"requireBookingApproval":true`) {
+		t.Fatalf("ligar a aprovação não pode desligar as mensagens: %d %s", res.Code, res.Body.String())
+	}
+	if res := put(owner, `{"messagesEnabled":false}`); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"messagesEnabled":false`) || !strings.Contains(res.Body.String(), `"requireBookingApproval":true`) {
+		t.Fatalf("desligar as mensagens não pode mexer na aprovação: %d %s", res.Code, res.Body.String())
+	}
+	if res := put(owner, `{}`); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"messagesEnabled":false`) || !strings.Contains(res.Body.String(), `"requireBookingApproval":true`) {
+		t.Fatalf("pedido vazio não altera nada: %d %s", res.Code, res.Body.String())
+	}
+	exec(`UPDATE tenant_settings SET require_booking_approval = false, messages_enabled = true WHERE tenant_id = $1`, tenantID)
+
 	// Permissões: o barbeiro e outra barbearia não acedem.
 	for name, c := range map[string]*http.Cookie{"barbeiro": barber} {
 		if res := call(c, http.MethodGet, exportURL); res.Code != http.StatusForbidden {
@@ -162,7 +196,7 @@ func TestIntegrationCustomerPrivacyAndAgendaRange(t *testing.T) {
 	if res.Code != http.StatusOK || !strings.Contains(res.Header().Get("Content-Disposition"), "attachment") {
 		t.Fatalf("exportação: %d %v", res.Code, res.Header())
 	}
-	for _, want := range []string{"Maria Segredo", phone, "maria.segredo@example.com", "alérgica a perfumes", "RG1-" + unique, "Excelente, falem com a Maria", "vou ao médico", "Corte"} {
+	for _, want := range []string{"Maria Segredo", phone, "maria.segredo@example.com", "alérgica a perfumes", "RG1-" + unique, "Excelente, falem com a Maria", "vou ao médico", "Corte", "Pedido de horário: Corte. Falem para 910000000"} {
 		if !strings.Contains(res.Body.String(), want) {
 			t.Fatalf("exportação sem %q: %s", want, res.Body.String())
 		}
@@ -219,6 +253,16 @@ func TestIntegrationCustomerPrivacyAndAgendaRange(t *testing.T) {
 		if n != 0 {
 			t.Fatalf("ficaram dados por eliminar (%s): %d", what, n)
 		}
+	}
+	// As conversas (mensagens, propostas, ligações de acesso) desaparecem por completo.
+	if n := count(`SELECT COUNT(*) FROM conversations WHERE customer_id = $1`, victim); n != 0 {
+		t.Fatalf("conversas por eliminar: %d", n)
+	}
+	if n := count(`SELECT COUNT(*) FROM messages WHERE conversation_id = $1`, convID); n != 0 {
+		t.Fatalf("mensagens por eliminar: %d", n)
+	}
+	if n := count(`SELECT COUNT(*) FROM conversation_tokens WHERE conversation_id = $1`, convID); n != 0 {
+		t.Fatalf("ligações de acesso por eliminar: %d", n)
 	}
 	// O registo comercial mantém-se, sem ligação a uma pessoa.
 	if n := count(`SELECT COUNT(*) FROM bookings WHERE customer_id = $1`, victim); n != 3 {

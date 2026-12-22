@@ -15,6 +15,8 @@ import (
 
 type settingsPayload struct {
 	RequireBookingApproval bool `json:"requireBookingApproval"`
+	// MessagesEnabled liga as mensagens e os pedidos de horário dos clientes (ligado por defeito).
+	MessagesEnabled bool `json:"messagesEnabled"`
 }
 
 // shopStatusView é o aviso Aberta/Fechada tal como a gestão o vê.
@@ -142,6 +144,12 @@ func (h *Handler) UpdateShopStatusHandler() http.HandlerFunc {
 	}
 }
 
+// settingsUpdate: só se altera o que vem no pedido (cada interruptor da app envia apenas o seu campo).
+type settingsUpdate struct {
+	RequireBookingApproval *bool `json:"requireBookingApproval"`
+	MessagesEnabled        *bool `json:"messagesEnabled"`
+}
+
 // GetSettingsHandler devolve as definições de marcação da barbearia (só dono/gerente).
 func (h *Handler) GetSettingsHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -152,7 +160,7 @@ func (h *Handler) GetSettingsHandler() http.HandlerFunc {
 		}
 		var s settingsPayload
 		err := h.pool.QueryRow(r.Context(),
-			`SELECT require_booking_approval FROM tenant_settings WHERE tenant_id = $1`, scope.tenantID).Scan(&s.RequireBookingApproval)
+			`SELECT require_booking_approval, messages_enabled FROM tenant_settings WHERE tenant_id = $1`, scope.tenantID).Scan(&s.RequireBookingApproval, &s.MessagesEnabled)
 		if err != nil {
 			writeBrandingJSON(w, http.StatusInternalServerError, map[string]string{"error": "erro ao carregar as definições"})
 			return
@@ -170,7 +178,7 @@ func (h *Handler) UpdateSettingsHandler() http.HandlerFunc {
 			writeBrandingJSON(w, http.StatusForbidden, map[string]string{"error": "sem permissão para alterar as definições"})
 			return
 		}
-		var req settingsPayload
+		var req settingsUpdate
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req); err != nil {
 			writeBrandingJSON(w, http.StatusBadRequest, map[string]string{"error": "pedido inválido"})
 			return
@@ -183,19 +191,26 @@ func (h *Handler) UpdateSettingsHandler() http.HandlerFunc {
 		defer func() { _ = tx.Rollback(r.Context()) }()
 		actor, _ := auth.UserFromContext(r.Context())
 		if _, err := tx.Exec(r.Context(),
-			`UPDATE tenant_settings SET require_booking_approval = $2, updated_at = now() WHERE tenant_id = $1`,
-			scope.tenantID, req.RequireBookingApproval); err != nil {
+			`UPDATE tenant_settings SET require_booking_approval = COALESCE($2, require_booking_approval),
+			        messages_enabled = COALESCE($3, messages_enabled), updated_at = now() WHERE tenant_id = $1`,
+			scope.tenantID, req.RequireBookingApproval, req.MessagesEnabled); err != nil {
 			writeBrandingJSON(w, http.StatusInternalServerError, map[string]string{"error": "erro ao guardar as definições"})
 			return
 		}
 		if _, err := tx.Exec(r.Context(),
 			`INSERT INTO audit_logs (tenant_id, actor_user_id, action, resource_type, resource_id, metadata)
-			 VALUES ($1, $2, 'tenant.settings_updated', 'tenant_settings', $3, jsonb_build_object('requireBookingApproval', $4::boolean))`,
-			scope.tenantID, actor.ID, scope.tenantID.String(), req.RequireBookingApproval); err != nil || tx.Commit(r.Context()) != nil {
+			 VALUES ($1, $2, 'tenant.settings_updated', 'tenant_settings', $3, jsonb_strip_nulls(jsonb_build_object('requireBookingApproval', $4::boolean, 'messagesEnabled', $5::boolean)))`,
+			scope.tenantID, actor.ID, scope.tenantID.String(), req.RequireBookingApproval, req.MessagesEnabled); err != nil || tx.Commit(r.Context()) != nil {
 			writeBrandingJSON(w, http.StatusInternalServerError, map[string]string{"error": "erro ao guardar as definições"})
 			return
 		}
-		writeBrandingJSON(w, http.StatusOK, req)
+		var out settingsPayload
+		if err := h.pool.QueryRow(r.Context(), `SELECT require_booking_approval, messages_enabled FROM tenant_settings WHERE tenant_id = $1`, scope.tenantID).
+			Scan(&out.RequireBookingApproval, &out.MessagesEnabled); err != nil {
+			writeBrandingJSON(w, http.StatusInternalServerError, map[string]string{"error": "erro ao carregar as definições"})
+			return
+		}
+		writeBrandingJSON(w, http.StatusOK, out)
 	}
 }
 

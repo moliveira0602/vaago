@@ -13,7 +13,7 @@ export interface NewBookingAlert {
  * Marcações por confirmar (de qualquer dia), com deteção das que acabaram de chegar.
  * A primeira carga só regista o que já existia, para não alertar sobre marcações antigas ao abrir a app.
  */
-export function usePendingBookings(enabled: boolean) {
+export function usePendingBookings(enabled: boolean, extraCount = 0) {
   const [items, setItems] = useState<PendingBooking[]>([]);
   const [count, setCount] = useState(0);
   const [alert, setAlert] = useState<NewBookingAlert | null>(null);
@@ -60,17 +60,19 @@ export function usePendingBookings(enabled: boolean) {
   // O contador também aparece no título da página e, na app instalada, no ícone.
   // O badge do ícone só faz sentido na app instalada, por isso só se chama nesse modo.
   const badged = useRef(false);
+  // O que se mostra no título e no ícone soma as mensagens por ler às marcações por confirmar.
+  const total = count + extraCount;
   useEffect(() => {
     if (!enabled) return;
     const base = document.title.replace(/^\(\d+\)\s*/, "");
-    document.title = count > 0 ? `(${count}) ${base}` : base;
+    document.title = total > 0 ? `(${total}) ${base}` : base;
     const nav = navigator as Navigator & { setAppBadge?: (n?: number) => Promise<void>; clearAppBadge?: () => Promise<void>; standalone?: boolean };
     const installed = window.matchMedia?.("(display-mode: standalone)").matches === true || nav.standalone === true;
     if (installed) {
       try {
-        if (count > 0) {
+        if (total > 0) {
           badged.current = true;
-          void nav.setAppBadge?.(count)?.catch(() => undefined);
+          void nav.setAppBadge?.(total)?.catch(() => undefined);
         } else if (badged.current) {
           badged.current = false;
           void nav.clearAppBadge?.()?.catch(() => undefined);
@@ -82,7 +84,7 @@ export function usePendingBookings(enabled: boolean) {
     return () => {
       document.title = base;
     };
-  }, [enabled, count]);
+  }, [enabled, total]);
 
   return { items, count, alert, dismissAlert: () => setAlert(null), reload: load };
 }

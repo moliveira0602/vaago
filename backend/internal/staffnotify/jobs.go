@@ -40,6 +40,18 @@ func (DirectArgs) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{MaxAttempts: maxAttempts}
 }
 
+// MessageArgs: aviso à equipa de um pedido de horário ou de uma mensagem de cliente.
+type MessageArgs struct {
+	TenantID       uuid.UUID `json:"tenant_id"`
+	ConversationID uuid.UUID `json:"conversation_id"`
+	MessageID      uuid.UUID `json:"message_id"`
+}
+
+func (MessageArgs) Kind() string { return "staff_message_event" }
+func (MessageArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{MaxAttempts: maxAttempts}
+}
+
 // TrialCheckArgs é o job periódico (de hora a hora) que verifica os períodos experimentais.
 type TrialCheckArgs struct{}
 
@@ -52,6 +64,15 @@ type BookingEventWorker struct {
 
 func (w *BookingEventWorker) Work(ctx context.Context, job *river.Job[BookingEventArgs]) error {
 	return w.N.BookingEvent(ctx, job.Args.TenantID, job.Args.BookingID, job.Args.BookingVersion, job.Args.Event)
+}
+
+type MessageEventWorker struct {
+	river.WorkerDefaults[MessageArgs]
+	N *Notifier
+}
+
+func (w *MessageEventWorker) Work(ctx context.Context, job *river.Job[MessageArgs]) error {
+	return w.N.MessageEvent(ctx, job.Args.TenantID, job.Args.ConversationID, job.Args.MessageID)
 }
 
 type DirectWorker struct {
@@ -125,5 +146,13 @@ func (e *Enqueuer) SubscriptionChanged(ctx context.Context, tx pgx.Tx, tenantID 
 		return nil
 	}
 	_, err := e.client.InsertTx(ctx, tx, DirectArgs{TenantID: tenantID, Event: EventSubscriptionChanged, Key: uuid.NewString()}, nil)
+	return err
+}
+
+func (e *Enqueuer) MessageEvent(ctx context.Context, tx pgx.Tx, tenantID, conversationID, messageID uuid.UUID) error {
+	if !e.ready() {
+		return nil
+	}
+	_, err := e.client.InsertTx(ctx, tx, MessageArgs{TenantID: tenantID, ConversationID: conversationID, MessageID: messageID}, nil)
 	return err
 }

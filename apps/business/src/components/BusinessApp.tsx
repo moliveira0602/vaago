@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Home,
   LogOut,
+  MessageCircle,
   MoreHorizontal,
   KeyRound,
   Scissors,
@@ -44,8 +45,10 @@ import { NewBookingBanner, PendingBookings } from "./PendingBookings";
 import { PushNudge } from "./PushNudge";
 import { ShopStatusSection } from "./ShopStatusSection";
 import { usePendingBookings } from "./usePendingBookings";
+import { InboxPanel, NewMessageBanner } from "./InboxPanel";
+import { useInbox } from "./useInbox";
 
-type Tab = "home" | "agenda" | "customers" | "services" | "team" | "hours" | "reports" | "more";
+type Tab = "home" | "inbox" | "agenda" | "customers" | "services" | "team" | "hours" | "reports" | "more";
 
 interface ProfessionalAccess {
   id: string;
@@ -134,11 +137,16 @@ export function BusinessApp() {
   const [requireApproval, setRequireApproval] = useState<boolean | null>(null);
   const [approvalBusy, setApprovalBusy] = useState(false);
   const [approvalError, setApprovalError] = useState<string | null>(null);
+  const [messagesEnabled, setMessagesEnabled] = useState<boolean | null>(null);
+  const [messagesBusy, setMessagesBusy] = useState(false);
   const [logoError, setLogoError] = useState<string | null>(null);
   const role = user?.memberships[0]?.role;
   const isBarber = role === "barber";
   const canManageTeam = role === "owner" || role === "manager";
-  const pending = usePendingBookings(Boolean(user));
+  const inbox = useInbox(Boolean(user));
+  const inboxReload = inbox.reload;
+  const [inboxKey, setInboxKey] = useState(0);
+  const pending = usePendingBookings(Boolean(user), inbox.summary.unread);
   const pendingReload = pending.reload;
   const [onboarding, setOnboarding] = useState<OnboardingState>("loading");
   const [signupEnabled, setSignupEnabled] = useState(false);
@@ -231,8 +239,11 @@ export function BusinessApp() {
   useEffect(() => {
     if (!user || !canManageTeam) return;
     fetch("/api/v1/business/settings", { cache: "no-store" })
-      .then((res) => (res.ok ? (res.json() as Promise<{ requireBookingApproval: boolean }>) : null))
-      .then((data) => setRequireApproval(data ? data.requireBookingApproval : null))
+      .then((res) => (res.ok ? (res.json() as Promise<{ requireBookingApproval: boolean; messagesEnabled?: boolean }>) : null))
+      .then((data) => {
+        setRequireApproval(data ? data.requireBookingApproval : null);
+        setMessagesEnabled(data ? data.messagesEnabled !== false : null);
+      })
       .catch(() => undefined);
   }, [user, canManageTeam]);
 
@@ -251,6 +262,24 @@ export function BusinessApp() {
       setApprovalError((e as Error).message);
     } finally {
       setApprovalBusy(false);
+    }
+  }
+
+  async function saveMessages(next: boolean) {
+    setMessagesBusy(true);
+    setApprovalError(null);
+    try {
+      const res = await fetch("/api/v1/business/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messagesEnabled: next }),
+      });
+      if (!res.ok) throw new Error("Não foi possível guardar a definição.");
+      setMessagesEnabled(next);
+    } catch (e) {
+      setApprovalError((e as Error).message);
+    } finally {
+      setMessagesBusy(false);
     }
   }
 
@@ -310,6 +339,8 @@ export function BusinessApp() {
       loadDashboard().catch(() => undefined);
       loadAgenda().catch(() => undefined);
       pendingReload().catch(() => undefined);
+      inboxReload().catch(() => undefined);
+      setInboxKey((k) => k + 1);
     };
     const refreshIfVisible = () => {
       if (document.visibilityState === "visible") refresh();
@@ -330,7 +361,7 @@ export function BusinessApp() {
       window.removeEventListener("pageshow", refreshIfVisible);
       es?.close();
     };
-  }, [user, isBarber, loadDashboard, loadAgenda, pendingReload]);
+  }, [user, isBarber, loadDashboard, loadAgenda, pendingReload, inboxReload]);
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -581,6 +612,8 @@ export function BusinessApp() {
             <h1 className="text-[20px] font-bold tracking-[-0.02em]">
               {tab === "home"
                 ? "Resumo de hoje"
+                : tab === "inbox"
+                  ? "Mensagens"
                 : tab === "agenda"
                   ? "Agenda"
                   : tab === "customers"
@@ -597,10 +630,26 @@ export function BusinessApp() {
             </h1>
           </div>
           </div>
-          <StatusBadge tone="primary">{user?.isDemo ? "Demonstração" : isBarber ? "Barbeiro" : role === "owner" ? "Gestão" : role ?? "equipa"}</StatusBadge>
+          <div className="flex flex-none items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setTab("inbox")}
+              aria-label={inbox.summary.unread > 0 ? `Mensagens, ${inbox.summary.unread} por ler` : "Mensagens"}
+              className={`relative flex h-11 w-11 items-center justify-center rounded-full border ${tab === "inbox" ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-on-primary)]" : "border-[var(--color-border)] bg-[var(--color-surface)]"}`}
+            >
+              <MessageCircle className="h-5 w-5" aria-hidden="true" />
+              {inbox.summary.unread > 0 ? (
+                <span className="absolute -right-1 -top-1 min-w-[20px] rounded-full bg-[var(--color-danger,#b3261e)] px-1 text-center text-[11px] font-bold leading-[20px] text-white">{inbox.summary.unread > 9 ? "9+" : inbox.summary.unread}</span>
+              ) : null}
+            </button>
+            <StatusBadge tone="primary">{user?.isDemo ? "Demonstração" : isBarber ? "Barbeiro" : role === "owner" ? "Gestão" : role ?? "equipa"}</StatusBadge>
+          </div>
         </div>
       </header>
 
+      {inbox.alert && !pending.alert ? (
+        <NewMessageBanner count={inbox.alert.count} onView={() => { inbox.dismissAlert(); setTab("inbox"); }} onDismiss={inbox.dismissAlert} />
+      ) : null}
       {pending.alert ? (
         <NewBookingBanner
           count={pending.alert.count}
@@ -612,7 +661,7 @@ export function BusinessApp() {
       ) : null}
 
       <main className="px-5 pt-5">
-      <TabTransition tabKey={tab} order={["home","agenda","customers","services","more","team","hours","reports"].indexOf(tab)} className="space-y-5">
+      <TabTransition tabKey={tab} order={["home","inbox","agenda","customers","services","more","team","hours","reports"].indexOf(tab)} className="space-y-5">
         {notice ? <p role="status" className="rounded-[12px] bg-[var(--color-surface)] p-3 text-[13px] text-[var(--color-success)]">{notice}</p> : null}
         {tab === "home" || tab === "agenda" ? (
           <PendingBookings
@@ -625,6 +674,20 @@ export function BusinessApp() {
           onDecline={(id) => void quickAdvance(id, "cancelled")}
           onOpen={(item) => { setActionError(null); setSelectedBooking(item); }}
         />
+        ) : null}
+        {tab === "home" && (inbox.summary.unread > 0 || inbox.summary.openRequests > 0) ? (
+          <button type="button" onClick={() => setTab("inbox")} className="flex min-h-[64px] w-full items-center gap-3 rounded-[20px] bg-[var(--color-surface)] p-4 text-left shadow-[var(--shadow-sm)]">
+            <MessageCircle className="h-6 w-6 flex-none text-[var(--color-primary)]" aria-hidden="true" />
+            <span className="flex-1">
+              <span className="block text-[15px] font-bold">
+                {inbox.summary.unread > 0 ? `${inbox.summary.unread} ${inbox.summary.unread === 1 ? "conversa por ler" : "conversas por ler"}` : "Mensagens"}
+              </span>
+              {inbox.summary.openRequests > 0 ? (
+                <span className="block text-[13px] text-[var(--color-text-secondary)]">{inbox.summary.openRequests} {inbox.summary.openRequests === 1 ? "pedido de horário por responder" : "pedidos de horário por responder"}</span>
+              ) : null}
+            </span>
+            <span className="text-[13px] font-semibold">Abrir</span>
+          </button>
         ) : null}
         {tab === "home" ? <PushNudge onOpen={() => setTab("more")} /> : null}
         {tab === "home" && canManageTeam ? (
@@ -744,6 +807,9 @@ export function BusinessApp() {
           </div>
         ) : null}
 
+        {tab === "inbox" ? (
+          <InboxPanel timezone={dashboard?.timezone ?? "Europe/Lisbon"} canBlock={canManageTeam} refreshKey={inboxKey} onChanged={() => void inboxReload()} />
+        ) : null}
         {tab === "customers" && !isBarber ? <CustomersPanel customers={customers} onErased={() => { void loadCustomers(); void loadAgenda(); }} /> : null}
 
         {tab === "services" && canManageTeam ? (
@@ -788,6 +854,17 @@ export function BusinessApp() {
                   </span>
                 </label>
                 {approvalError ? <p role="alert" className="text-[13px] text-[var(--color-danger,#b3261e)]">{approvalError}</p> : null}
+              </section>
+            ) : null}
+            {canManageTeam && messagesEnabled !== null ? (
+              <section aria-label="Mensagens dos clientes" className="rounded-[20px] bg-[var(--color-surface)] shadow-[var(--shadow-sm)] p-4 space-y-2">
+                <label className="flex min-h-[44px] items-start gap-3 text-[14px]">
+                  <input type="checkbox" className="mt-1" checked={messagesEnabled} disabled={messagesBusy} onChange={(e) => void saveMessages(e.target.checked)} />
+                  <span>
+                    <span className="block text-[15px] font-semibold">Receber mensagens e pedidos de horário</span>
+                    <span className="block text-[13px] text-[var(--color-text-secondary)]">Os clientes podem pedir um horário e falar contigo na app, em vez de usarem o WhatsApp. Desligado, deixam de poder escrever.</span>
+                  </span>
+                </label>
               </section>
             ) : null}
             {canManageTeam ? <ShopStatusSection /> : null}

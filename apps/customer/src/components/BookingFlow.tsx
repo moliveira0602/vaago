@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   ChevronRight,
   Clock,
+  MessageCircle,
   Sparkles,
   UserCheck,
   XCircle,
@@ -62,6 +63,10 @@ import { SmartInstallAssistant } from "./SmartInstallAssistant";
 import { ShowcaseHome } from "./ShowcaseHome";
 import { DesktopShell } from "./DesktopShell";
 import { ShopStatusBanner } from "./ShopStatusBanner";
+import { ChatSheet } from "./ChatSheet";
+import { RequestSheet } from "./RequestSheet";
+import { useChatThread } from "./useChatThread";
+import { clearSavedRequest, consumeChatLink, loadSavedRequest, saveRequest, type SavedRequest } from "../lib/chatStorage";
 import motionStyles from "./BookingFlow.module.css";
 
 type Step = 1 | 2 | 3 | 4 | 5 | 6;
@@ -184,6 +189,22 @@ export function BookingFlow() {
   const [rescheduleError, setRescheduleError] = useState<string | null>(null);
   const [rescheduledNotice, setRescheduledNotice] = useState(false);
 
+  // Mensagens com a barbearia: pedido de horário (PD-…) e conversa da marcação (VG-…).
+  const [savedRequest, setSavedRequest] = useState<SavedRequest | null>(null);
+  const [requestOpen, setRequestOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState<"request" | "booking" | null>(null);
+  const messagesOn = tenant?.messagesEnabled !== false;
+  const requestChat = useChatThread(messagesOn && savedRequest ? savedRequest.referenceCode : null, savedRequest?.accessToken ?? null);
+  // Se o pedido guardado já não existe no servidor (por exemplo, dados eliminados), esquece-o.
+  useEffect(() => {
+    if (requestChat.gone && tenant) {
+      clearSavedRequest(tenant.id);
+      setSavedRequest(null);
+      setChatOpen((c) => (c === "request" ? null : c));
+    }
+  }, [requestChat.gone, tenant]);
+  const bookingChat = useChatThread(messagesOn && confirmed && !cancelledDone ? confirmed.referenceCode : null, confirmed?.accessToken ?? null, 30000);
+
   useEffect(() => {
     let active = true;
     async function load() {
@@ -197,6 +218,12 @@ export function BookingFlow() {
         setTenant(t);
         setServices(svcs);
         setProfessionals(profs);
+        // Link vindo de um e-mail da barbearia (?c=REF&t=TOKEN): guarda o acesso e abre a conversa.
+        const link = consumeChatLink();
+        if (link?.referenceCode.startsWith("VG-")) saveBookingAccess(t.id, link.referenceCode, link.accessToken);
+        if (link?.referenceCode.startsWith("PD-")) saveRequest(t.id, link);
+        setSavedRequest(loadSavedRequest(t.id));
+        if (link?.referenceCode.startsWith("PD-")) setChatOpen("request");
         try {
           const saved = localStorage.getItem(bookingStorageKey(t.id));
           if (saved) {
@@ -206,6 +233,10 @@ export function BookingFlow() {
               setConfirmed({ ...details, accessToken });
               setConfirmedServiceNames(details.services);
               setCancelledDone(details.status === "cancelled");
+              if (link?.referenceCode.startsWith("VG-")) {
+                setStep(6);
+                setChatOpen("booking");
+              }
             }
           }
         } catch {
@@ -433,10 +464,116 @@ export function BookingFlow() {
     }
   }
 
+  // O cliente aceitou um horário proposto: a marcação já está confirmada; passa ao bilhete e mantém a conversa.
+  async function handleProposalAccepted(booking: BookingCreatedResponse) {
+    if (!tenant) return;
+    saveBookingAccess(tenant.id, booking.referenceCode, booking.accessToken);
+    clearSavedRequest(tenant.id);
+    setSavedRequest(null);
+    setChatOpen(null);
+    setCancelledDone(false);
+    setConfirmed(booking);
+    try {
+      const details = await fetchBookingByToken(booking.referenceCode, booking.accessToken);
+      setConfirmed({ ...details, accessToken: booking.accessToken });
+      setConfirmedServiceNames(details.services);
+    } catch {
+      setConfirmedServiceNames([]);
+    }
+    setStep(6);
+  }
+
+  const requestUnread = requestChat.thread?.unread ?? 0;
+  const bookingUnread = bookingChat.thread?.unread ?? 0;
+  const todayIso = upcomingDays[0]?.iso ?? "";
+
+  const messageSheets =
+    tenant && messagesOn ? (
+      <>
+        <RequestSheet
+          open={requestOpen}
+          onClose={() => setRequestOpen(false)}
+          services={services}
+          initialServiceIds={selectedServiceIds}
+          today={todayIso}
+          barbershopName={tenant.name}
+          onCreated={(res) => {
+            saveRequest(tenant.id, res);
+            setSavedRequest(res);
+            setRequestOpen(false);
+            setChatOpen("request");
+          }}
+        />
+        {savedRequest ? (
+          <ChatSheet
+            open={chatOpen === "request"}
+            onClose={() => setChatOpen(null)}
+            reference={savedRequest.referenceCode}
+            token={savedRequest.accessToken}
+            tz={tenant.timezone || "Europe/Lisbon"}
+            barbershopName={tenant.name}
+            thread={requestChat.thread}
+            loadError={requestChat.error}
+            gone={requestChat.gone}
+            reload={requestChat.reload}
+            onAccepted={(b) => void handleProposalAccepted(b)}
+          />
+        ) : null}
+        {confirmed && !cancelledDone ? (
+          <ChatSheet
+            open={chatOpen === "booking"}
+            onClose={() => setChatOpen(null)}
+            reference={confirmed.referenceCode}
+            token={confirmed.accessToken}
+            tz={tenant.timezone || "Europe/Lisbon"}
+            barbershopName={tenant.name}
+            thread={bookingChat.thread}
+            loadError={bookingChat.error}
+            gone={bookingChat.gone}
+            reload={bookingChat.reload}
+            onAccepted={() => undefined}
+          />
+        ) : null}
+      </>
+    ) : null;
+
+  const requestStrip =
+    step === 1 && tenant && messagesOn ? (
+      <div className="mx-auto max-w-lg px-4 pt-3">
+        {savedRequest && requestChat.thread && !requestChat.gone ? (
+          <button
+            type="button"
+            onClick={() => setChatOpen("request")}
+            className="flex min-h-[56px] w-full items-center gap-3 rounded-[14px] border border-[var(--color-border)] bg-[var(--color-surface)] px-4 text-left"
+          >
+            <MessageCircle className="h-5 w-5 flex-none" aria-hidden="true" />
+            <span className="flex-1">
+              <span className="block text-[14px] font-bold">O teu pedido de horário</span>
+              <span className="block text-[12px] text-[var(--color-text-secondary)]">
+                {requestChat.thread.status === "open" ? (requestUnread > 0 ? "A barbearia respondeu. Toca para ver." : "À espera de resposta da barbearia.") : "Toca para ver a conversa."}
+              </span>
+            </span>
+            {requestUnread > 0 ? <span aria-label={`${requestUnread} por ler`} className="min-w-[24px] rounded-full bg-[var(--color-primary)] px-2 py-0.5 text-center text-[12px] font-bold text-[var(--color-on-primary)]">{requestUnread}</span> : null}
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setRequestOpen(true)}
+            className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[14px] border border-dashed border-[var(--color-border)] px-4 text-[14px] font-semibold text-[var(--color-text)]"
+          >
+            <MessageCircle className="h-4 w-4" aria-hidden="true" />
+            Não encontras horário? Pede um horário
+          </button>
+        )}
+      </div>
+    ) : null;
+
   const inShell = (screen: ReactNode) => (
     <DesktopShell tenant={tenant} step={step}>
       {step !== 6 ? <ShopStatusBanner status={tenant?.shopStatus} /> : null}
+      {requestStrip}
       {screen}
+      {messageSheets}
     </DesktopShell>
   );
 
@@ -587,6 +724,15 @@ export function BookingFlow() {
                 <Bell className="h-4 w-4" />
                 Receber lembretes
               </Button>
+              {messagesOn ? (
+                <Button fullWidth variant="secondary" onClick={() => setChatOpen("booking")}>
+                  <MessageCircle className="h-4 w-4" />
+                  Falar com a barbearia
+                  {bookingUnread > 0 ? (
+                    <span aria-label={`${bookingUnread} por ler`} className="ml-1 min-w-[22px] rounded-full bg-[var(--color-primary)] px-1.5 py-0.5 text-center text-[12px] font-bold text-[var(--color-on-primary)]">{bookingUnread}</span>
+                  ) : null}
+                </Button>
+              ) : null}
               <Button fullWidth variant="ghost" onClick={() => { setFormError(null); setManageOpen(true); }}>
                 Gerir marcação
               </Button>
@@ -875,14 +1021,20 @@ export function BookingFlow() {
                 title="Sem horários neste dia"
                 description="Experimente selecionar outra data acima ou escolher qualquer profissional disponível."
                 action={
-                  selectedProfId ? (
-                    <Button
-                      fullWidth
-                      variant="secondary"
-                      onClick={() => setSelectedProfId(null)}
-                    >
-                      Ver qualquer profissional
-                    </Button>
+                  selectedProfId || messagesOn ? (
+                    <div className="w-full space-y-2.5">
+                      {selectedProfId ? (
+                        <Button fullWidth variant="secondary" onClick={() => setSelectedProfId(null)}>
+                          Ver qualquer profissional
+                        </Button>
+                      ) : null}
+                      {messagesOn ? (
+                        <Button fullWidth variant={selectedProfId ? "ghost" : "secondary"} onClick={() => setRequestOpen(true)}>
+                          <MessageCircle className="h-4 w-4" />
+                          Pedir um horário à barbearia
+                        </Button>
+                      ) : null}
+                    </div>
                   ) : undefined
                 }
               />

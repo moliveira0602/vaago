@@ -34,7 +34,7 @@ export function BottomSheet({ open, onClose, title, subtitle, children }: Bottom
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="relative z-10 w-full max-w-lg rounded-t-[20px] sm:rounded-[20px] bg-[var(--color-surface)] text-[var(--color-text-primary)] p-5 pb-[calc(1.25rem+var(--safe-bottom))] shadow-[var(--shadow-sheet)]"
+        className="relative z-10 max-h-[92dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-[20px] sm:rounded-[20px] bg-[var(--color-surface)] text-[var(--color-text-primary)] p-5 pb-[calc(1.25rem+var(--safe-bottom))] shadow-[var(--shadow-sheet)]"
       >
         <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-[var(--color-border)] sm:hidden" />
         <div className="mb-4 flex items-start justify-between gap-3">

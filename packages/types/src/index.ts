@@ -43,6 +43,8 @@ export interface TenantPublicProfile {
   rating?: { average: number; count: number };
   /** Aviso manual da barbearia (Aberta/Fechada + nota). Só informa: não bloqueia marcações. */
   shopStatus?: ShopStatus;
+  /** Mensagens e pedidos de horário ligados (a barbearia pode desligá-los). Ausente = ligado. */
+  messagesEnabled?: boolean;
 }
 
 export interface ShopStatus {

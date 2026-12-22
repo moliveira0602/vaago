@@ -14,6 +14,7 @@ import (
 	"github.com/vaggo/backend/internal/bookings"
 	"github.com/vaggo/backend/internal/config"
 	"github.com/vaggo/backend/internal/database"
+	"github.com/vaggo/backend/internal/inbox"
 	"github.com/vaggo/backend/internal/mailer"
 	"github.com/vaggo/backend/internal/push"
 	"github.com/vaggo/backend/internal/staffnotify"
@@ -60,6 +61,8 @@ func main() {
 		SupportEmail: cfg.SupportEmail,
 	}
 	river.AddWorker(workers, &staffnotify.BookingEventWorker{N: staffNotifier})
+	river.AddWorker(workers, &staffnotify.MessageEventWorker{N: staffNotifier})
+	river.AddWorker(workers, &inbox.NotifyCustomerWorker{N: &inbox.Notifier{Pool: pool, Push: gateway, Mail: mail, Logger: logger, BaseDomain: cfg.PlatformBaseDomain}})
 	river.AddWorker(workers, &staffnotify.DirectWorker{N: staffNotifier})
 	river.AddWorker(workers, &staffnotify.TrialCheckWorker{N: staffNotifier})
 	river.AddWorker(workers, &analytics.PurgeWorker{Store: analytics.NewStore(pool), Logger: logger})

@@ -26,6 +26,7 @@ import (
 	"github.com/vaggo/backend/internal/database"
 	"github.com/vaggo/backend/internal/entitlements"
 	"github.com/vaggo/backend/internal/httpmw"
+	"github.com/vaggo/backend/internal/inbox"
 	"github.com/vaggo/backend/internal/mailer"
 	"github.com/vaggo/backend/internal/onboarding"
 	"github.com/vaggo/backend/internal/publicpage"
@@ -88,7 +89,9 @@ func main() {
 	bookingSvc := bookings.NewService(pool, availRepo, riverClient).WithStaffNotifier(staffEnqueuer)
 	sseBroker := business.NewSSEBroker()
 	bookingHandler := bookings.NewHandler(bookingSvc, availRepo, sseBroker)
-	businessHandler := business.NewHandler(pool, sseBroker).WithBookings(bookingSvc).WithPublicPages(publicpage.Config{BaseDomain: cfg.PlatformBaseDomain}).WithStaffNotify(staffEnqueuer, pushGateway)
+	inboxSvc := inbox.NewService(pool, availRepo, bookingSvc, riverClient, staffEnqueuer, sseBroker)
+	inboxHandler := inbox.NewHandler(inboxSvc)
+	businessHandler := business.NewHandler(pool, sseBroker).WithInbox(inboxSvc).WithBookings(bookingSvc).WithPublicPages(publicpage.Config{BaseDomain: cfg.PlatformBaseDomain}).WithStaffNotify(staffEnqueuer, pushGateway)
 	adminHandler := admin.NewHandler(pool).WithStaffNotifier(staffEnqueuer)
 	var smsSender recovery.Sender = recovery.UnconfiguredSender{}
 	if cfg.AppEnv == "development" {
@@ -166,6 +169,13 @@ func main() {
 			r.Post("/public/bookings/{reference}/cancel", bookingHandler.CancelPublicBooking())
 			r.Post("/public/bookings/{reference}/review", bookingHandler.CreatePublicReview())
 			r.Post("/public/bookings/{reference}/handoff", pushGateway.CreateHandoffHandler())
+			// Pedidos de horário e mensagens com a barbearia (sem conta: referência + token).
+			r.Post("/public/requests", inboxHandler.CreateRequestHandler())
+			r.Get("/public/conversations/{reference}", inboxHandler.ThreadHandler())
+			r.Post("/public/conversations/{reference}/messages", inboxHandler.SendHandler())
+			r.Post("/public/conversations/{reference}/quick", inboxHandler.QuickHandler())
+			r.Post("/public/conversations/{reference}/read", inboxHandler.ReadHandler())
+			r.Post("/public/conversations/{reference}/proposals/{proposalId}/accept", inboxHandler.AcceptHandler())
 			r.Post("/public/recovery/request", recoveryHandler.RequestHandler())
 			r.Post("/public/recovery/verify", recoveryHandler.VerifyHandler())
 			r.Post("/public/handoff/redeem", pushGateway.RedeemHandoffHandler())
@@ -191,6 +201,15 @@ func main() {
 			r.Get("/business/dashboard", businessHandler.DashboardHandler())
 			r.Get("/business/agenda", businessHandler.AgendaHandler())
 			r.Get("/business/bookings/pending", businessHandler.PendingBookingsHandler())
+			r.Get("/business/inbox", businessHandler.InboxListHandler())
+			r.Get("/business/inbox/summary", businessHandler.InboxSummaryHandler())
+			r.Get("/business/inbox/{id}", businessHandler.InboxThreadHandler())
+			r.Post("/business/inbox/{id}/read", businessHandler.InboxReadHandler())
+			r.Post("/business/inbox/{id}/messages", businessHandler.InboxSendHandler())
+			r.Get("/business/inbox/{id}/slots", businessHandler.InboxSlotsHandler())
+			r.Post("/business/inbox/{id}/proposals", businessHandler.InboxProposeHandler())
+			r.Post("/business/inbox/{id}/decline", businessHandler.InboxDeclineHandler())
+			r.Post("/business/inbox/{id}/block", businessHandler.InboxBlockHandler())
 			r.Patch("/business/bookings/{id}/status", businessHandler.UpdateBookingStatusHandler())
 			r.Get("/business/customers", businessHandler.CustomersHandler())
 			r.Get("/business/customers/{id}/export", businessHandler.ExportCustomerHandler())

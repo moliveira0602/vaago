@@ -55,27 +55,36 @@ func requestIP(r *http.Request) string {
 	return r.RemoteAddr
 }
 
-// validateBookingInput normaliza e valida os dados do cliente. Devolve uma mensagem de erro em português.
-func validateBookingInput(in *CreateInput, now time.Time) string {
-	in.CustomerName = strings.TrimSpace(in.CustomerName)
-	in.CustomerPhone = strings.TrimSpace(in.CustomerPhone)
-	in.CustomerEmail = strings.TrimSpace(in.CustomerEmail)
-	if n := utf8.RuneCountInString(in.CustomerName); n < 2 || n > maxNameRunes {
+// ValidateCustomerContact valida e normaliza (apara) os dados de contacto de um cliente. Devolve a mensagem de
+// erro, ou "" se estiver tudo bem. É partilhada com os pedidos de horário.
+func ValidateCustomerContact(name, phone, email *string) string {
+	*name = strings.TrimSpace(*name)
+	*phone = strings.TrimSpace(*phone)
+	*email = strings.TrimSpace(*email)
+	if n := utf8.RuneCountInString(*name); n < 2 || n > maxNameRunes {
 		return "nome inválido"
 	}
-	for _, r := range in.CustomerName {
+	for _, r := range *name {
 		if r < 0x20 || r == 0x7f {
 			return "nome inválido"
 		}
 	}
-	if !bookingPhonePattern.MatchString(in.CustomerPhone) {
+	if !bookingPhonePattern.MatchString(*phone) {
 		return "telemóvel inválido; use o formato internacional, por exemplo +351912345678"
 	}
-	if in.CustomerEmail != "" {
-		addr, err := mail.ParseAddress(in.CustomerEmail)
-		if err != nil || addr.Address != in.CustomerEmail || len(in.CustomerEmail) > maxEmailLen {
+	if *email != "" {
+		addr, err := mail.ParseAddress(*email)
+		if err != nil || addr.Address != *email || len(*email) > maxEmailLen {
 			return "e-mail inválido"
 		}
+	}
+	return ""
+}
+
+// validateBookingInput normaliza e valida os dados do cliente. Devolve uma mensagem de erro em português.
+func validateBookingInput(in *CreateInput, now time.Time) string {
+	if msg := ValidateCustomerContact(&in.CustomerName, &in.CustomerPhone, &in.CustomerEmail); msg != "" {
+		return msg
 	}
 	if len(in.ServiceIDs) == 0 || len(in.ServiceIDs) > maxServicesPerBook {
 		return "serviços inválidos"

@@ -462,3 +462,90 @@ func TestIntegrationRejectedEmailIsNotRetried(t *testing.T) {
 		t.Fatalf("push enviados: %d", len(f.push.sent))
 	}
 }
+
+func TestIntegrationInboxMessageFanOut(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.device(t, f.barber)
+	f.device(t, f.otherBarber)
+
+	newConv := func(kind string, booking *uuid.UUID, ref any) uuid.UUID {
+		var id uuid.UUID
+		if err := f.pool.QueryRow(ctx, `INSERT INTO conversations (tenant_id, customer_id, booking_id, kind, reference_code)
+			VALUES ($1, $2, $3, $4, $5) RETURNING id`, f.tenant, f.customer, booking, kind, ref).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	newMsg := func(conv uuid.UUID, sender, kind, body string, staffUnread int) uuid.UUID {
+		var id uuid.UUID
+		if err := f.pool.QueryRow(ctx, `INSERT INTO messages (tenant_id, conversation_id, sender, kind, body) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+			f.tenant, conv, sender, kind, body).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.pool.Exec(ctx, `UPDATE conversations SET staff_unread = $2 WHERE id = $1`, conv, staffUnread); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+
+	// Pedido de horário sem profissional: só dono e gerente (e-mail por defeito) — nem o barbeiro nem a conta demo.
+	reqConv := newConv("request", nil, "PD-TESTE0001")
+	reqMsg := newMsg(reqConv, "customer", "request", "Pedido de horário: Corte.", 1)
+	if err := f.n.MessageEvent(ctx, f.tenant, reqConv, reqMsg); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.mail.to(); len(got) != 2 || !contains(got, f.emails[f.owner]) || !contains(got, f.emails[f.manager]) {
+		t.Fatalf("e-mails do pedido: %v", got)
+	}
+	if len(f.push.sent) != 0 {
+		t.Fatalf("o barbeiro não devia ser avisado de um pedido sem profissional: %+v", f.push.sent)
+	}
+	// Repetir o job não reenvia.
+	_ = f.n.MessageEvent(ctx, f.tenant, reqConv, reqMsg)
+	if len(f.mail.sent) != 2 {
+		t.Fatalf("duplicado: %d", len(f.mail.sent))
+	}
+
+	// Mensagem numa marcação do João: ele recebe push; dono e gerente e-mail na primeira por ler.
+	bkConv := newConv("booking", &f.booking, nil)
+	m1 := newMsg(bkConv, "customer", "text", "Posso chegar mais tarde amanhã?", 1)
+	if err := f.n.MessageEvent(ctx, f.tenant, bkConv, m1); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.push.sent) != 1 || f.push.sent[0].Title != "Nova mensagem" || !strings.Contains(f.push.sent[0].Body, "Cliente Teste: Posso chegar") {
+		t.Fatalf("push da mensagem: %+v", f.push.sent)
+	}
+	if len(f.mail.sent) != 4 {
+		t.Fatalf("e-mails depois da 1.ª mensagem: %d", len(f.mail.sent))
+	}
+	// Mensagem seguinte sem ninguém ter lido: só push, sem novo e-mail.
+	m2 := newMsg(bkConv, "customer", "text", "Ou às 11h?", 2)
+	if err := f.n.MessageEvent(ctx, f.tenant, bkConv, m2); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.mail.sent) != 4 || len(f.push.sent) != 2 {
+		t.Fatalf("2.ª mensagem por ler: e-mails=%d push=%d", len(f.mail.sent), len(f.push.sent))
+	}
+	// Mensagens da barbearia não avisam a equipa.
+	m3 := newMsg(bkConv, "staff", "text", "Sem problema.", 0)
+	if err := f.n.MessageEvent(ctx, f.tenant, bkConv, m3); err != nil || len(f.mail.sent) != 4 || len(f.push.sent) != 2 {
+		t.Fatalf("mensagem da equipa: %v e-mails=%d push=%d", err, len(f.mail.sent), len(f.push.sent))
+	}
+	// Conversa apagada entretanto: ignora sem erro.
+	if err := f.n.MessageEvent(ctx, f.tenant, uuid.New(), uuid.New()); err != nil {
+		t.Fatalf("conversa inexistente: %v", err)
+	}
+	// Preferências respeitadas: o gerente desliga o e-mail de marcações.
+	if err := SavePrefs(ctx, f.pool, f.tenant, f.manager, Prefs{BookingsPush: true, BookingsEmail: false, AccountEmail: true}); err != nil {
+		t.Fatal(err)
+	}
+	m4 := newMsg(reqConv, "customer", "request", "Outro pedido.", 1)
+	before := len(f.mail.sent)
+	if err := f.n.MessageEvent(ctx, f.tenant, reqConv, m4); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.mail.sent[before:]; len(got) != 1 || got[0].To != f.emails[f.owner] {
+		t.Fatalf("só o dono devia receber e-mail: %+v", got)
+	}
+}

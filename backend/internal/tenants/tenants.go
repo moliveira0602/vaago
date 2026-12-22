@@ -65,6 +65,7 @@ type PublicProfile struct {
 	Branding                Branding    `json:"branding"`
 	Rating                  Rating      `json:"rating"`
 	ShopStatus              *ShopStatus `json:"shopStatus,omitempty"`
+	MessagesEnabled         bool        `json:"messagesEnabled"`
 }
 
 // Rating resume as avaliações visíveis da barbearia.
@@ -112,7 +113,7 @@ func (r *Repository) GetPublicProfile(ctx context.Context, tenantID uuid.UUID) (
 		       COALESCE('data:' || tl.content_type || ';base64,' || translate(encode(tl.data, 'base64'), E'\n', ''), b.logo_url),
 		       b.cover_photo_url, b.primary_color, b.primary_dark_color,
 		       b.primary_light_color, b.background_color, b.surface_color,
-		       COALESCE(ts.shop_status, ''), ts.shop_status_message, ts.shop_status_until
+		       COALESCE(ts.shop_status, ''), ts.shop_status_message, ts.shop_status_until, ts.messages_enabled
 		FROM tenants t
 		LEFT JOIN locations l ON l.tenant_id = t.id AND l.is_primary = true
 		JOIN tenant_settings ts ON ts.tenant_id = t.id
@@ -131,7 +132,7 @@ func (r *Repository) GetPublicProfile(ctx context.Context, tenantID uuid.UUID) (
 		&p.Branding.LogoURL, &p.Branding.CoverPhotoURL,
 		&p.Branding.PrimaryColor, &p.Branding.PrimaryDarkColor,
 		&p.Branding.PrimaryLightColor, &p.Branding.BackgroundColor, &p.Branding.SurfaceColor,
-		&statusMode, &statusMessage, &statusUntil,
+		&statusMode, &statusMessage, &statusUntil, &p.MessagesEnabled,
 	)
 	if err != nil {
 		return nil, err

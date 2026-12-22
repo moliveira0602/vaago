@@ -52,6 +52,9 @@ type CreateInput struct {
 	CustomerPhone  string      `json:"customerPhone"`
 	CustomerEmail  string      `json:"customerEmail"`
 	MarketingOptIn bool        `json:"marketingOptIn"`
+	// SkipApproval confirma logo a marcação mesmo com a aprovação manual ligada. Só o servidor o define (nunca vem do
+	// pedido): usa-se quando a própria barbearia propôs o horário e o cliente o aceitou.
+	SkipApproval bool `json:"-"`
 }
 
 type BookingResult struct {
@@ -240,6 +243,7 @@ func (s *Service) CreateBooking(ctx context.Context, tenant *tenants.Tenant, in 
 	if err := tx.QueryRow(ctx, `SELECT require_booking_approval FROM tenant_settings WHERE tenant_id = $1`, tenant.ID).Scan(&requireApproval); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, err
 	}
+	requireApproval = requireApproval && !in.SkipApproval
 	initialStatus := "confirmed"
 	if requireApproval {
 		initialStatus = "pending"

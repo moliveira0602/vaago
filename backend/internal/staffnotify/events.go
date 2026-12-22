@@ -21,6 +21,7 @@ const (
 	EventSubscriptionChanged = "subscription_changed"
 	EventTrialEnding         = "trial_ending"
 	EventTrialExpired        = "trial_expired"
+	EventInboxMessage        = "inbox_message"
 )
 
 // Notifier constrói as mensagens e entrega-as. BaseDomain e SupportEmail vêm da configuração.
@@ -324,4 +325,67 @@ func (n *Notifier) CheckTrials(ctx context.Context, now time.Time) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// MessageEvent avisa a equipa de um pedido de horário ou de uma mensagem de um cliente.
+// O barbeiro só é avisado das conversas que lhe dizem respeito.
+func (n *Notifier) MessageEvent(ctx context.Context, tenantID, convID, msgID uuid.UUID) error {
+	var (
+		sender, kind, body, convKind, customer, tenant string
+		unread                                         int
+		profID                                         *uuid.UUID
+		services                                       []string
+	)
+	err := n.D.Pool.QueryRow(ctx, `
+		SELECT m.sender, m.kind, m.body, c.kind, c.staff_unread, COALESCE(b.professional_id, c.professional_id),
+		       cu.full_name, t.name,
+		       COALESCE((SELECT array_agg(sv.name ORDER BY sv.name) FROM services sv WHERE sv.tenant_id = c.tenant_id AND sv.id = ANY(c.service_ids)), '{}')
+		FROM messages m
+		JOIN conversations c ON c.id = m.conversation_id AND c.tenant_id = m.tenant_id
+		JOIN customers cu ON cu.tenant_id = c.tenant_id AND cu.id = c.customer_id
+		JOIN tenants t ON t.id = c.tenant_id
+		LEFT JOIN bookings b ON b.tenant_id = c.tenant_id AND b.id = c.booking_id
+		WHERE m.tenant_id = $1 AND m.id = $2 AND c.id = $3`, tenantID, msgID, convID).
+		Scan(&sender, &kind, &body, &convKind, &unread, &profID, &customer, &tenant, &services)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil // apagada entretanto
+	}
+	if err != nil {
+		return err
+	}
+	if sender != "customer" {
+		return nil
+	}
+	recipients, err := Recipients(ctx, n.D.Pool, tenantID, profID, false, nil)
+	if err != nil {
+		return err
+	}
+	var title, heading, detail string
+	switch kind {
+	case "request":
+		what := strings.Join(services, " + ")
+		if what == "" {
+			what = "marcação"
+		}
+		title, heading = "Pedido de horário", "Tens um pedido de horário"
+		detail = customer + " · " + what
+	case "quick":
+		title, heading = "Aviso de cliente", customer+" enviou um aviso"
+		detail = customer + ": " + body
+	default:
+		title, heading = "Nova mensagem", customer+" enviou-te uma mensagem"
+		r := []rune(strings.Join(strings.Fields(body), " "))
+		if len(r) > 140 {
+			r = append(r[:139], '…')
+		}
+		detail = customer + ": " + string(r)
+	}
+	msg := Message{
+		Category: CategoryTransactional, Kind: KindBookings, Event: EventInboxMessage,
+		Title: title, Body: detail, URL: "/", Tag: "inbox-" + convID.String(), TTL: 3600,
+		// E-mail só no pedido de horário e na primeira mensagem por ler: as seguintes só fazem push.
+		NoEmail: kind != "request" && unread > 1,
+		Email:   n.staffMail(title+" · "+tenant, heading, []string{detail}, "Abrir as mensagens", n.appURL()),
+	}
+	return n.D.Deliver(ctx, tenantID, "inbox:"+msgID.String(), msg, recipients)
 }
