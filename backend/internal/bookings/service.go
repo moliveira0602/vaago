@@ -25,6 +25,7 @@ var (
 	ErrBookingNotFound    = errors.New("marcação não encontrada")
 	ErrInvalidTransition  = errors.New("transição de estado inválida")
 	ErrCancellationCutoff = errors.New("prazo de cancelamento ultrapassado")
+	ErrBookingInPast      = errors.New("a marcação já passou e não pode ser aceite")
 )
 
 var allowedTransitions = map[string]map[string]bool{
@@ -227,15 +228,24 @@ func (s *Service) CreateBooking(ctx context.Context, tenant *tenants.Tenant, in 
 	}
 	endsAt := in.StartsAt.Add(time.Duration(totalDuration) * time.Minute)
 
+	var requireApproval bool
+	if err := tx.QueryRow(ctx, `SELECT require_booking_approval FROM tenant_settings WHERE tenant_id = $1`, tenant.ID).Scan(&requireApproval); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
+	initialStatus := "confirmed"
+	if requireApproval {
+		initialStatus = "pending"
+	}
+
 	var bookingID uuid.UUID
 	err = tx.QueryRow(ctx, `
 		INSERT INTO bookings (
 			tenant_id, customer_id, professional_id, reference_code, status, version,
 			starts_at, ends_at, total_duration_minutes, total_price_cents, source
 		)
-		VALUES ($1, $2, $3, $4, 'confirmed', 1, $5, $6, $7, $8, 'customer_pwa')
+		VALUES ($1, $2, $3, $4, $9::booking_status, 1, $5, $6, $7, $8, 'customer_pwa')
 		RETURNING id
-	`, tenant.ID, customerID, matchedSlot.ProfessionalID, refCode, in.StartsAt.UTC(), endsAt.UTC(), totalDuration, totalPrice).Scan(&bookingID)
+	`, tenant.ID, customerID, matchedSlot.ProfessionalID, refCode, in.StartsAt.UTC(), endsAt.UTC(), totalDuration, totalPrice, initialStatus).Scan(&bookingID)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23P01" {
@@ -281,35 +291,11 @@ func (s *Service) CreateBooking(ctx context.Context, tenant *tenants.Tenant, in 
 	}
 
 	// 7. Enfileirar jobs River NA MESMA TRANSAÇÃO
-	if s.riverClient != nil {
-		if _, err := s.riverClient.InsertTx(ctx, tx, BookingConfirmationArgs{
-			TenantID:       tenant.ID,
-			BookingID:      bookingID,
-			BookingVersion: 1,
-		}, nil); err != nil {
-			return nil, fmt.Errorf("enfileirar confirmação: %w", err)
-		}
-
-		now := time.Now().UTC()
-		if rem24 := in.StartsAt.UTC().Add(-24 * time.Hour); rem24.After(now) {
-			if _, err := s.riverClient.InsertTx(ctx, tx, BookingReminderArgs{
-				TenantID:       tenant.ID,
-				BookingID:      bookingID,
-				BookingVersion: 1,
-				ReminderType:   "24h",
-			}, &river.InsertOpts{ScheduledAt: rem24}); err != nil {
-				return nil, fmt.Errorf("enfileirar lembrete 24h: %w", err)
-			}
-		}
-		if rem1 := in.StartsAt.UTC().Add(-1 * time.Hour); rem1.After(now) {
-			if _, err := s.riverClient.InsertTx(ctx, tx, BookingReminderArgs{
-				TenantID:       tenant.ID,
-				BookingID:      bookingID,
-				BookingVersion: 1,
-				ReminderType:   "1h",
-			}, &river.InsertOpts{ScheduledAt: rem1}); err != nil {
-				return nil, fmt.Errorf("enfileirar lembrete 1h: %w", err)
-			}
+	// Com aprovação ativa a marcação fica pendente: o cliente só é notificado (email + push)
+	// quando a barbearia a aceita (ver Accept).
+	if !requireApproval {
+		if err := s.enqueueConfirmation(ctx, tx, tenant.ID, bookingID, 1, in.StartsAt); err != nil {
+			return nil, err
 		}
 	}
 
@@ -321,7 +307,7 @@ func (s *Service) CreateBooking(ctx context.Context, tenant *tenants.Tenant, in 
 		ID:                   bookingID,
 		ReferenceCode:        refCode,
 		AccessToken:          rawToken,
-		Status:               "confirmed",
+		Status:               initialStatus,
 		Version:              1,
 		StartsAt:             in.StartsAt,
 		EndsAt:               endsAt,
@@ -431,4 +417,81 @@ func (s *Service) GetByToken(ctx context.Context, tenantID uuid.UUID, refCode, r
 	}
 	d.Review = s.reviewFor(ctx, tenantID, d.ID)
 	return &d, nil
+}
+
+// enqueueConfirmation enfileira (na transação) a confirmação por email + push e os lembretes 24h/1h.
+func (s *Service) enqueueConfirmation(ctx context.Context, tx pgx.Tx, tenantID, bookingID uuid.UUID, version int, startsAt time.Time) error {
+	if s.riverClient == nil {
+		return nil
+	}
+	if _, err := s.riverClient.InsertTx(ctx, tx, BookingConfirmationArgs{
+		TenantID: tenantID, BookingID: bookingID, BookingVersion: version,
+	}, nil); err != nil {
+		return fmt.Errorf("enfileirar confirmação: %w", err)
+	}
+	now := time.Now().UTC()
+	for _, r := range []struct {
+		kind   string
+		before time.Duration
+	}{{"24h", 24 * time.Hour}, {"1h", time.Hour}} {
+		at := startsAt.UTC().Add(-r.before)
+		if !at.After(now) {
+			continue
+		}
+		if _, err := s.riverClient.InsertTx(ctx, tx, BookingReminderArgs{
+			TenantID: tenantID, BookingID: bookingID, BookingVersion: version, ReminderType: r.kind,
+		}, &river.InsertOpts{ScheduledAt: at}); err != nil {
+			return fmt.Errorf("enfileirar lembrete %s: %w", r.kind, err)
+		}
+	}
+	return nil
+}
+
+// Accept é a aceitação da marcação pela barbearia: pending -> confirmed. Na mesma transação
+// regista o evento e enfileira o email e a notificação push ao cliente, mais os lembretes.
+// professionalID, se não nulo, restringe a marcações desse profissional.
+func (s *Service) Accept(ctx context.Context, tenantID, bookingID uuid.UUID, professionalID *uuid.UUID, actorID *uuid.UUID) error {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var status string
+	var version int
+	var startsAt time.Time
+	err = tx.QueryRow(ctx, `
+		SELECT status::text, version, starts_at FROM bookings
+		WHERE tenant_id = $1 AND id = $2 AND ($3::uuid IS NULL OR professional_id = $3)
+		FOR UPDATE
+	`, tenantID, bookingID, professionalID).Scan(&status, &version, &startsAt)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrBookingNotFound
+		}
+		return err
+	}
+	if !CanTransition(status, "confirmed") {
+		return ErrInvalidTransition
+	}
+	if !startsAt.After(time.Now()) {
+		return ErrBookingInPast
+	}
+	newVersion := version + 1
+	if _, err := tx.Exec(ctx, `
+		UPDATE bookings SET status = 'confirmed', version = $3, updated_at = now()
+		WHERE tenant_id = $1 AND id = $2
+	`, tenantID, bookingID, newVersion); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO booking_events (tenant_id, booking_id, event_type, actor_type, actor_id)
+		VALUES ($1, $2, 'booking_accepted', 'staff', $3)
+	`, tenantID, bookingID, actorID); err != nil {
+		return err
+	}
+	if err := s.enqueueConfirmation(ctx, tx, tenantID, bookingID, newVersion, startsAt); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }

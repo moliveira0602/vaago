@@ -114,6 +114,9 @@ export function BusinessApp() {
   const [notice, setNotice] = useState<string | null>(null);
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [logoBusy, setLogoBusy] = useState(false);
+  const [requireApproval, setRequireApproval] = useState<boolean | null>(null);
+  const [approvalBusy, setApprovalBusy] = useState(false);
+  const [approvalError, setApprovalError] = useState<string | null>(null);
   const [logoError, setLogoError] = useState<string | null>(null);
   const role = user?.memberships[0]?.role;
   const isBarber = role === "barber";
@@ -167,6 +170,32 @@ export function BusinessApp() {
       .then((data) => setLogoUrl(data?.logoUrl || null))
       .catch(() => undefined);
   }, [user]);
+
+  useEffect(() => {
+    if (!user || !canManageTeam) return;
+    fetch("/api/v1/business/settings", { cache: "no-store" })
+      .then((res) => (res.ok ? (res.json() as Promise<{ requireBookingApproval: boolean }>) : null))
+      .then((data) => setRequireApproval(data ? data.requireBookingApproval : null))
+      .catch(() => undefined);
+  }, [user, canManageTeam]);
+
+  async function saveApproval(next: boolean) {
+    setApprovalBusy(true);
+    setApprovalError(null);
+    try {
+      const res = await fetch("/api/v1/business/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ requireBookingApproval: next }),
+      });
+      if (!res.ok) throw new Error("Não foi possível guardar a definição.");
+      setRequireApproval(next);
+    } catch (e) {
+      setApprovalError((e as Error).message);
+    } finally {
+      setApprovalBusy(false);
+    }
+  }
 
   async function saveLogo(dataUrl: string) {
     setLogoBusy(true);
@@ -605,6 +634,18 @@ export function BusinessApp() {
               <p className="text-[15px] font-semibold">{user.fullName}</p>
               <p className="text-[13px] text-[var(--color-text-secondary)]">{user.email}</p>
             </div>
+            {canManageTeam && requireApproval !== null ? (
+              <section aria-label="Aprovação de marcações" className="rounded-[20px] bg-[var(--color-surface)] shadow-[var(--shadow-sm)] p-4 space-y-2">
+                <label className="flex min-h-[44px] items-start gap-3 text-[14px]">
+                  <input type="checkbox" className="mt-1" checked={requireApproval} disabled={approvalBusy} onChange={(e) => void saveApproval(e.target.checked)} />
+                  <span>
+                    <span className="block text-[15px] font-semibold">Aceitar marcações manualmente</span>
+                    <span className="block text-[13px] text-[var(--color-text-secondary)]">As novas marcações ficam pendentes até as aceitares. O cliente recebe notificação e email quando aceitas.</span>
+                  </span>
+                </label>
+                {approvalError ? <p role="alert" className="text-[13px] text-[var(--color-danger,#b3261e)]">{approvalError}</p> : null}
+              </section>
+            ) : null}
             {canManageTeam ? (
               <section aria-label="Logo da barbearia" className="rounded-[20px] bg-[var(--color-surface)] shadow-[var(--shadow-sm)] p-4 space-y-3">
                 <p className="text-[15px] font-semibold">Logo da barbearia</p>

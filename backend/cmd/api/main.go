@@ -74,7 +74,7 @@ func main() {
 	bookingSvc := bookings.NewService(pool, availRepo, riverClient)
 	sseBroker := business.NewSSEBroker()
 	bookingHandler := bookings.NewHandler(bookingSvc, availRepo, sseBroker)
-	businessHandler := business.NewHandler(pool, sseBroker)
+	businessHandler := business.NewHandler(pool, sseBroker).WithBookings(bookingSvc)
 	adminHandler := admin.NewHandler(pool)
 	var smsSender recovery.Sender = recovery.UnconfiguredSender{}
 	if cfg.AppEnv == "development" {
@@ -163,6 +163,8 @@ func main() {
 			r.Get("/business/reports", businessHandler.ReportsHandler())
 			r.Get("/business/reviews", businessHandler.ReviewsHandler())
 			r.Get("/business/branding", businessHandler.GetBrandingHandler())
+			r.Get("/business/settings", businessHandler.GetSettingsHandler())
+			r.Put("/business/settings", businessHandler.UpdateSettingsHandler())
 			r.Put("/business/branding/logo", businessHandler.SetLogoHandler())
 			r.Delete("/business/branding/logo", businessHandler.DeleteLogoHandler())
 			r.Get("/business/events", businessHandler.SSEHandler())

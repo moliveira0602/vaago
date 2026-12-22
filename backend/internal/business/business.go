@@ -2,6 +2,7 @@ package business
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -56,8 +57,15 @@ func (b *SSEBroker) Broadcast(tenantID uuid.UUID, event string) {
 }
 
 type Handler struct {
-	pool   *pgxpool.Pool
-	broker *SSEBroker
+	pool     *pgxpool.Pool
+	broker   *SSEBroker
+	bookings *bookings.Service // aceitação de marcações (envia email + push ao cliente)
+}
+
+// WithBookings liga o serviço de marcações, necessário para aceitar marcações pendentes.
+func (h *Handler) WithBookings(svc *bookings.Service) *Handler {
+	h.bookings = svc
+	return h
 }
 
 func NewHandler(pool *pgxpool.Pool, broker *SSEBroker) *Handler {
@@ -294,6 +302,28 @@ func (h *Handler) UpdateBookingStatusHandler() http.HandlerFunc {
 		}
 		if !bookings.CanTransition(currentStatus, req.Status) {
 			http.Error(w, `{"error":"transição de estado não permitida"}`, http.StatusConflict)
+			return
+		}
+
+		// Aceitar uma marcação pendente: confirma e notifica o cliente por email e push.
+		if currentStatus == "pending" && req.Status == "confirmed" && h.bookings != nil {
+			var actor *uuid.UUID
+			if u, ok := auth.UserFromContext(r.Context()); ok {
+				actor = &u.ID
+			}
+			switch err := h.bookings.Accept(r.Context(), scope.tenantID, bookingID, scope.professionalID, actor); {
+			case err == nil:
+				h.broker.Broadcast(scope.tenantID, fmt.Sprintf(`{"type":"booking_updated","bookingId":"%s","status":"confirmed"}`, bookingID))
+				w.WriteHeader(http.StatusNoContent)
+			case errors.Is(err, bookings.ErrBookingNotFound):
+				http.Error(w, `{"error":"marcação não encontrada"}`, http.StatusNotFound)
+			case errors.Is(err, bookings.ErrInvalidTransition):
+				http.Error(w, `{"error":"estado da marcação alterado por outro utilizador"}`, http.StatusConflict)
+			case errors.Is(err, bookings.ErrBookingInPast):
+				http.Error(w, `{"error":"a marcação já passou e não pode ser aceite"}`, http.StatusConflict)
+			default:
+				http.Error(w, `{"error":"erro ao aceitar marcação"}`, http.StatusInternalServerError)
+			}
 			return
 		}
 

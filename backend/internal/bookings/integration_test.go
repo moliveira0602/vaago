@@ -356,3 +356,41 @@ func TestIntegrationRescheduleKeepsBookingAndReleasesOldSlot(t *testing.T) {
 		t.Fatalf("evento de reagendamento: count=%d err=%v", eventCount, err)
 	}
 }
+
+func TestIntegrationBookingApprovalFlow(t *testing.T) {
+	pool := integrationPool(t)
+	f := newBookingFixture(t, pool)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if _, err := pool.Exec(ctx, `UPDATE tenant_settings SET require_booking_approval = true WHERE tenant_id = $1`, f.tenant.ID); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(pool, availability.NewRepository(pool), nil)
+	b, err := svc.CreateBooking(ctx, &f.tenant, f.input("+351900000077"))
+	if err != nil {
+		t.Fatalf("criar reserva: %v", err)
+	}
+	if b.Status != "pending" {
+		t.Fatalf("com aprovação ativa a marcação deve ficar pendente, ficou %q", b.Status)
+	}
+	// Um profissional diferente não pode aceitar.
+	other := uuid.New()
+	if err := svc.Accept(ctx, f.tenant.ID, b.ID, &other, nil); !errors.Is(err, ErrBookingNotFound) {
+		t.Fatalf("aceitar por outro profissional: esperado ErrBookingNotFound, obtido %v", err)
+	}
+	if err := svc.Accept(ctx, f.tenant.ID, b.ID, nil, nil); err != nil {
+		t.Fatalf("aceitar: %v", err)
+	}
+	d, err := svc.GetByToken(ctx, f.tenant.ID, b.ReferenceCode, b.AccessToken)
+	if err != nil || d.Status != "confirmed" || d.Version != 2 {
+		t.Fatalf("após aceitar: %+v err=%v", d, err)
+	}
+	var events int
+	_ = pool.QueryRow(ctx, `SELECT count(*) FROM booking_events WHERE tenant_id=$1 AND booking_id=$2 AND event_type='booking_accepted'`, f.tenant.ID, b.ID).Scan(&events)
+	if events != 1 {
+		t.Fatalf("evento booking_accepted: %d", events)
+	}
+	if err := svc.Accept(ctx, f.tenant.ID, b.ID, nil, nil); !errors.Is(err, ErrInvalidTransition) {
+		t.Fatalf("aceitar duas vezes: esperado ErrInvalidTransition, obtido %v", err)
+	}
+}

@@ -488,8 +488,13 @@ export function BookingFlow() {
               {cancelledDone ? <XCircle className="h-8 w-8" /> : <CheckCircle2 className={`h-8 w-8 ${motionStyles.checkPop}`} />}
             </div>
             <h1 className="mt-4 text-[22px] font-bold tracking-[-0.02em]">
-              {cancelledDone ? "Marcação cancelada" : "Marcação confirmada"}
+              {cancelledDone ? "Marcação cancelada" : confirmed.status === "completed" ? "Atendimento concluído" : confirmed.status === "pending" ? "Pedido enviado" : "Marcação confirmada"}
             </h1>
+            {confirmed.status === "pending" && !cancelledDone ? (
+              <p role="status" className="mt-2 text-[13px] font-semibold text-white/90">
+                A barbearia ainda tem de aceitar a marcação. Vais receber uma notificação e um email quando for confirmada.
+              </p>
+            ) : null}
             {rescheduledNotice ? <p role="status" className="mt-2 text-[13px] font-semibold text-white/90">Marcação reagendada com sucesso.</p> : null}
             <p className="mt-5 tabular-nums text-[44px] font-bold leading-none tracking-[-0.04em]">{formatSlotTime(confirmed.startsAt, tz)}</p>
             <p className="mt-2 text-[15px] font-medium text-white/90">{formatFullDate(confirmed.startsAt, tz)}</p>
@@ -638,7 +643,7 @@ export function BookingFlow() {
     3: "Com quem prefere?",
     4: "Data e horário",
     5: "Confirmar dados",
-    6: "Marcação confirmada",
+    6: confirmed?.status === "completed" ? "Atendimento concluído" : confirmed?.status === "pending" ? "Pedido enviado" : "Marcação confirmada",
   };
 
   function handleBack() {
