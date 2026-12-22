@@ -46,12 +46,14 @@ func (h *Handler) ListPublicServices() http.HandlerFunc {
 		}
 
 		rows, err := h.pool.Query(r.Context(), `
-			SELECT s.id, s.category_id, s.name, s.description, s.duration_minutes, s.buffer_after_minutes, s.price_cents, s.image_url,
+			SELECT s.id, s.category_id, s.name, s.description, s.duration_minutes, s.buffer_after_minutes, s.price_cents,
+			       COALESCE('/api/v1/public/images/service/' || s.id::text || '?v=' || si.etag, s.image_url),
 			       COALESCE(array_agg(ps.professional_id) FILTER (WHERE ps.professional_id IS NOT NULL), '{}')
 			FROM services s
 			LEFT JOIN professional_services ps ON ps.tenant_id = s.tenant_id AND ps.service_id = s.id
+			LEFT JOIN tenant_images si ON si.tenant_id = s.tenant_id AND si.kind = 'service' AND si.ref_id = s.id
 			WHERE s.tenant_id = $1 AND s.is_active = true
-			GROUP BY s.id
+			GROUP BY s.id, si.etag
 			ORDER BY s.sort_order ASC, s.name ASC
 		`, t.ID)
 		if err != nil {

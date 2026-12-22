@@ -24,7 +24,6 @@ import {
   VaagoLogo,
   TabTransition,
   CountUp,
-  DemoAccess,
   InstallPrompt,
 } from "@vaggo/ui";
 import { formatCurrency, formatDurationMinutes } from "@vaggo/config";
@@ -32,6 +31,8 @@ import { ShareSection } from "./ShareSection";
 import { NotificationsSection } from "./NotificationsSection";
 import { OnboardingSection, type OnboardingState } from "./OnboardingSection";
 import { SignupForm } from "./SignupForm";
+import { PasswordResetForm } from "./PasswordResetForm";
+import { CoverSection } from "./CoverSection";
 import type { AuthUser, BookingStatus } from "@vaggo/types";
 import { ServicesPanel } from "./ServicesPanel";
 import { SchedulePanel } from "./SchedulePanel";
@@ -151,6 +152,8 @@ export function BusinessApp() {
   const [onboarding, setOnboarding] = useState<OnboardingState>("loading");
   const [signupEnabled, setSignupEnabled] = useState(false);
   const [showSignup, setShowSignup] = useState(false);
+  const [showReset, setShowReset] = useState(false);
+  const [resetToken, setResetToken] = useState<string | null>(null);
 
   useEffect(() => {
     if (user || checkingAuth) return;
@@ -168,6 +171,16 @@ export function BusinessApp() {
     return () => {
       alive = false;
     };
+  }, [user, checkingAuth]);
+
+  // A ligação do e-mail de recuperação traz ?reset=<token>.
+  useEffect(() => {
+    if (user || checkingAuth) return;
+    const token = new URLSearchParams(window.location.search).get("reset");
+    if (token) {
+      setResetToken(token);
+      setShowReset(true);
+    }
   }, [user, checkingAuth]);
 
   useEffect(() => {
@@ -543,6 +556,17 @@ export function BusinessApp() {
     );
   }
 
+  if (!user && showReset) {
+    return (
+      <PasswordResetForm
+        token={resetToken}
+        initialEmail={email}
+        onDone={() => { setShowReset(false); setResetToken(null); window.history.replaceState(null, "", window.location.pathname); }}
+        onCancel={() => { setShowReset(false); setResetToken(null); window.history.replaceState(null, "", window.location.pathname); }}
+      />
+    );
+  }
+
   if (!user && showSignup) {
     return <SignupForm onDone={(u) => { setUser(u); setShowSignup(false); setTab("home"); }} onCancel={() => setShowSignup(false)} />;
   }
@@ -564,6 +588,9 @@ export function BusinessApp() {
             <div>
               <label htmlFor="biz-password" className="field-label">Palavra-passe</label>
               <input id="biz-password" type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} className="field" />
+              <button type="button" onClick={() => { setResetToken(null); setShowReset(true); }} className="mt-2 min-h-[44px] text-[14px] font-semibold underline">
+                Esqueci-me da palavra-passe
+              </button>
             </div>
             {loginError ? (
               <p role="alert" className="text-[13px] text-[var(--color-error)]">{loginError}</p>
@@ -577,7 +604,6 @@ export function BusinessApp() {
               Ainda não tens conta? Cria a tua barbearia
             </button>
           ) : null}
-          <DemoAccess<AuthUser> kind="business" onLoggedIn={setUser} />
         </div>
       </main>
     );
@@ -642,7 +668,7 @@ export function BusinessApp() {
                 <span className="absolute -right-1 -top-1 min-w-[20px] rounded-full bg-[var(--color-danger,#b3261e)] px-1 text-center text-[11px] font-bold leading-[20px] text-white">{inbox.summary.unread > 9 ? "9+" : inbox.summary.unread}</span>
               ) : null}
             </button>
-            <StatusBadge tone="primary">{user?.isDemo ? "Demonstração" : isBarber ? "Barbeiro" : role === "owner" ? "Gestão" : role ?? "equipa"}</StatusBadge>
+            <StatusBadge tone="primary">{isBarber ? "Barbeiro" : role === "owner" ? "Gestão" : role ?? "equipa"}</StatusBadge>
           </div>
         </div>
       </header>
@@ -876,6 +902,7 @@ export function BusinessApp() {
                 <LogoUploader name={tenantName} logoUrl={logoUrl} busy={logoBusy} error={logoError} onUpload={saveLogo} onRemove={removeLogo} onError={setLogoError} />
               </section>
             ) : null}
+            {canManageTeam ? <CoverSection /> : null}
             <Button fullWidth variant="secondary" onClick={() => setTab("reports")}><BarChart3 className="h-4 w-4" />Relatórios e avaliações</Button>
             {canManageTeam ? <Button fullWidth variant="secondary" onClick={() => setTab("team")}><Users className="h-4 w-4" />Gerir acesso dos barbeiros</Button> : null}
             {canManageTeam ? <Button fullWidth variant="secondary" onClick={() => setTab("hours")}><Calendar className="h-4 w-4" />Horários da equipa</Button> : null}

@@ -437,13 +437,33 @@ test("home: pricing.js desenha os planos e a campanha a partir da API, só com t
   assert.equal(r.ctas[0].href, "https://app.vaago.online/?registo=1");
 });
 
-test("home: sem campanha aberta o bloco Founders fica escondido e os botões levam à demonstração", async () => {
+test("home: sem campanha aberta o bloco Founders fica escondido e os botões levam ao login da app", async () => {
   const plans = { currency: "EUR", vatIncluded: false, plans: [{ key: "solo", name: "Solo", priceCents: 1290, extraProfessionalCents: 0, maxProfessionals: null, features: {} }] };
   const r = runPricing({ plans, signupEnabled: false });
   await r.flush();
   assert.equal(r.byId.founders.hidden, true);
   assert.ok(texts(r.byId.plans).includes("Profissionais sem limite"));
-  assert.equal(r.ctas[0].href, "https://barbearia-central.vaago.online");
+  assert.equal(r.ctas[0].href, "https://app.vaago.online/");
+});
+
+test("home: sem demonstração, com 7 dias grátis e páginas legais publicadas", () => {
+  const html = read("deploy/vps/home/index.html");
+  assert.doesNotMatch(html, /barbearia-central|emonstra[çc]/i, "a home não pode apontar para a barbearia de demonstração");
+  assert.match(html, /app\.vaago\.online\/\?registo=1/);
+  assert.match(html, /7 dias grátis/);
+  assert.match(html, /href="\/termos\/"/);
+  assert.match(html, /href="\/privacidade\/"/);
+  for (const [dir, title] of [["termos", "Termos de Utilização"], ["privacidade", "Política de Privacidade"]]) {
+    const page = read(`deploy/vps/home/${dir}/index.html`);
+    assert.match(page, new RegExp(`<title>${title} — Vaago</title>`));
+    assert.match(page, new RegExp(`rel="canonical" href="https://vaago.online/${dir}/"`));
+    assert.match(page, /7 dias|RGPD/);
+  }
+  const signup = read("apps/business/src/components/SignupForm.tsx");
+  assert.match(signup, /7 dias de experimentação/);
+  assert.doesNotMatch(signup, /30 dias/);
+  const pricing = read("deploy/vps/home/assets/pricing.js");
+  assert.doesNotMatch(pricing, /DEMO|demonstra/i);
 });
 
 test("home: o proxy do domínio principal só abre o preçário e o estado do registo, e só em leitura", () => {

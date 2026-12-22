@@ -22,6 +22,7 @@ type managedService struct {
 	PriceCents          int         `json:"priceCents"`
 	IsActive            bool        `json:"isActive"`
 	ProfessionalIDs     []uuid.UUID `json:"professionalIds"`
+	ImageURL            *string     `json:"imageUrl"`
 }
 
 type serviceInput struct {
@@ -64,11 +65,13 @@ func (h *Handler) ListServicesHandler() http.HandlerFunc {
 		rows, err := h.pool.Query(r.Context(), `
 			SELECT s.id, s.name, s.description, s.duration_minutes, s.buffer_before_minutes,
 			       s.buffer_after_minutes, s.price_cents, s.is_active,
-			       COALESCE(array_agg(ps.professional_id) FILTER (WHERE ps.professional_id IS NOT NULL), '{}')
+			       COALESCE(array_agg(ps.professional_id) FILTER (WHERE ps.professional_id IS NOT NULL), '{}'),
+			       '/api/v1/public/images/service/' || s.id::text || '?v=' || si.etag
 			FROM services s
 			LEFT JOIN professional_services ps ON ps.tenant_id = s.tenant_id AND ps.service_id = s.id
+			LEFT JOIN tenant_images si ON si.tenant_id = s.tenant_id AND si.kind = 'service' AND si.ref_id = s.id
 			WHERE s.tenant_id = $1
-			GROUP BY s.id
+			GROUP BY s.id, si.etag
 			ORDER BY s.sort_order, s.name
 		`, scope.tenantID)
 		if err != nil {
@@ -81,7 +84,7 @@ func (h *Handler) ListServicesHandler() http.HandlerFunc {
 			var item managedService
 			if err := rows.Scan(&item.ID, &item.Name, &item.Description, &item.DurationMinutes,
 				&item.BufferBeforeMinutes, &item.BufferAfterMinutes, &item.PriceCents,
-				&item.IsActive, &item.ProfessionalIDs); err != nil {
+				&item.IsActive, &item.ProfessionalIDs, &item.ImageURL); err != nil {
 				http.Error(w, `{"error":"erro ao ler serviços"}`, http.StatusInternalServerError)
 				return
 			}

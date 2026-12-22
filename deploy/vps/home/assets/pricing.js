@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   var API = "/api/v1/public";
-  var DEMO = "https://barbearia-central.vaago.online";
+  var APP = "https://app.vaago.online/";
   var SIGNUP = "https://app.vaago.online/?registo=1";
   var FEATURE_LABEL = {
     team_management: "Gestão de equipa e agendas individuais",
@@ -32,16 +32,16 @@
   var signupEnabled = false;
   function ctaTarget() {
     return signupEnabled
-      ? { href: SIGNUP, label: "Criar a minha barbearia" }
-      : { href: DEMO, label: "Experimentar a demonstração" };
+      ? { href: SIGNUP, label: "Experimentar 7 dias grátis" }
+      : { href: APP, label: "Entrar na app" };
   }
-  // Os botões de ação seguem o estado do registo: com o registo desligado levam à demonstração.
+  // Os botões de ação seguem o estado do registo: com o registo desligado levam ao login da app.
   function applyCtas() {
     var t = ctaTarget();
     Array.prototype.forEach.call(document.querySelectorAll("[data-signup-cta]"), function (a) {
       a.href = t.href;
       var arrow = a.querySelector("svg");
-      var label = a.hasAttribute("data-short") ? (signupEnabled ? "Criar conta" : "Experimentar") : t.label;
+      var label = a.hasAttribute("data-short") ? (signupEnabled ? "7 dias grátis" : "Entrar") : t.label;
       Array.prototype.forEach.call(Array.prototype.slice.call(a.childNodes), function (n) { if (n.nodeType === 3) a.removeChild(n); });
       a.insertBefore(document.createTextNode(label + (arrow ? " " : "")), a.firstChild);
     });
@@ -139,7 +139,7 @@
     getJSON("/plans").then(function (data) { renderPlans(data); renderFounders(data); applyCtas(); }).catch(fail);
   }
 
-  // Estado do registo online: se estiver desligado, os botões levam à demonstração.
+  // Estado do registo online: se estiver desligado, os botões levam ao login da app.
   getJSON("/signup/status")
     .then(function (s) { signupEnabled = Boolean(s && s.enabled); })
     .catch(function () { signupEnabled = false; })

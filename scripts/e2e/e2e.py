@@ -958,7 +958,134 @@ def t_recusar_pedido_bloquear_e_desligar_mensagens(ctx):
     check(book(customer, 4, "10:00", name="Marcar Normal", phone="+351911000906")["ok"], "marcar normalmente não devia depender das mensagens")
 
 
-TESTS = [t_cliente_marca_e_a_gestao_ve, t_pedido_de_horario_proposta_e_aceite, t_conversa_da_marcacao_e_aviso_de_atraso, t_recusar_pedido_bloquear_e_desligar_mensagens, t_horario_ocupado_nao_deixa_marcar_duas_vezes, t_marcacoes_simultaneas_so_uma_ganha, t_limite_de_pedidos_por_ip,
+
+# ---------------------------------------------------------------- teste real: conta, recuperação e fotografias
+def make_png(path, w=900, h=600, rgb=(40, 90, 70)):
+    from PIL import Image
+    Image.new("RGB", (w, h), rgb).save(path)
+    return path
+
+
+def t_recuperar_palavra_passe_pelo_ecra(ctx):
+    old_hash = sql(f"SELECT password_hash FROM users WHERE email = '{OWNER[0]}'")
+    new_password = "NovaSenhaE2E-2026!!"
+    try:
+        page = ctx().new_page()
+        page.goto(BUSINESS + "/", wait_until="networkidle")
+        page.get_by_role("button", name="Esqueci-me da palavra-passe").click()
+        page.locator("#reset-email").fill(OWNER[0])
+        page.get_by_role("button", name="Enviar ligação").click()
+        page.wait_for_selector("text=Se existir uma conta com esse e-mail", timeout=10000)
+        deadline = time.time() + 8
+        while time.time() < deadline and sql(f"SELECT count(*) FROM password_resets r JOIN users u ON u.id = r.user_id WHERE u.email = '{OWNER[0]}' AND r.used_at IS NULL") == "0":
+            time.sleep(0.2)
+        check(sql(f"SELECT count(*) FROM password_resets r JOIN users u ON u.id = r.user_id WHERE u.email = '{OWNER[0]}' AND r.used_at IS NULL") == "1",
+              "o pedido devia ter criado um token")
+        # Um e-mail que não existe dá exatamente a mesma resposta no ecrã.
+        other = ctx().new_page()
+        other.goto(BUSINESS + "/", wait_until="networkidle")
+        other.get_by_role("button", name="Esqueci-me da palavra-passe").click()
+        other.locator("#reset-email").fill("ninguem@e2e.test")
+        other.get_by_role("button", name="Enviar ligação").click()
+        other.wait_for_selector("text=Se existir uma conta com esse e-mail", timeout=10000)
+        # O token real só existe no e-mail; para o teste, cria-se um conhecido (sha256 do texto) para o mesmo utilizador.
+        sql(f"INSERT INTO password_resets (user_id, token_hash, expires_at) SELECT id, sha256('token-e2e-fixo'::bytea), now() + interval '1 hour' FROM users WHERE email = '{OWNER[0]}'")
+        link = ctx().new_page()
+        link.goto(BUSINESS + "/?reset=token-e2e-fixo", wait_until="networkidle")
+        link.locator("#reset-password").fill("curta")
+        link.get_by_role("button", name="Guardar palavra-passe").click()
+        link.wait_for_selector("[role=alert]", timeout=8000)
+        link.locator("#reset-password").fill(new_password)
+        link.get_by_role("button", name="Guardar palavra-passe").click()
+        link.wait_for_selector("text=Palavra-passe alterada", timeout=10000)
+        # A ligação só serve uma vez.
+        again = ctx().new_page()
+        again.goto(BUSINESS + "/?reset=token-e2e-fixo", wait_until="networkidle")
+        again.locator("#reset-password").fill("OutraSenhaE2E-2026!!")
+        again.get_by_role("button", name="Guardar palavra-passe").click()
+        again.wait_for_selector("text=já não é válida", timeout=10000)
+        # Entra com a nova; a antiga deixa de servir.
+        bad = ctx().new_page()
+        login_with(bad, OWNER[0], OWNER[1])
+        bad.wait_for_selector("[role=alert]:has-text('Credenciais inválidas')", timeout=10000)
+        good = ctx().new_page()
+        login_with(good, OWNER[0], new_password)
+        good.wait_for_selector("text=Resumo de hoje", timeout=15000)
+    finally:
+        sql(f"UPDATE users SET password_hash = '{old_hash}' WHERE email = '{OWNER[0]}'")
+        sql("DELETE FROM password_resets")
+
+
+def t_registo_de_uma_barbearia_nova_com_7_dias(ctx):
+    sql("UPDATE feature_flags SET enabled_globally = true WHERE key = 'self_signup'")
+    email, slug = "novo.barbeiro@e2e.test", "barbearia-nova-e2e"
+    try:
+        page = ctx().new_page()
+        page.goto(BUSINESS + "/?registo=1", wait_until="networkidle")
+        page.wait_for_selector("text=Cria a tua barbearia na Vaago", timeout=10000)
+        check("7 dias" in page.locator("body").inner_text(), "o formulário devia anunciar os 7 dias")
+        page.locator("#su-name").fill("Barbearia Nova E2E")
+        page.locator("#su-owner").fill("Rui Novo")
+        page.locator("#su-email").fill(email)
+        page.locator("#su-password").fill("PalavraPasseNova-2026")
+        page.get_by_role("checkbox").check()
+        page.get_by_role("button", name="Criar conta").click()
+        page.wait_for_selector("text=Põe a tua barbearia a funcionar", timeout=20000)
+        row = sql(f"SELECT t.status::text, s.plan_key, s.status, round(EXTRACT(EPOCH FROM (s.trial_ends_at - now())) / 86400) FROM tenants t JOIN tenant_subscriptions s ON s.tenant_id = t.id WHERE t.slug = '{slug}'")
+        check(row == "onboarding|solo|trialing|7", f"estado inicial da barbearia nova: {row}")
+        # O dono nova consegue sair e voltar a entrar com a palavra-passe escolhida.
+        page.get_by_role("button", name="Mais").last.click()
+        page.get_by_role("button", name="Terminar sessão").first.click()
+        page.wait_for_selector("input[type=password]", timeout=10000)
+        again = ctx().new_page()
+        login_with(again, email, "PalavraPasseNova-2026")
+        again.wait_for_selector("text=Põe a tua barbearia a funcionar", timeout=15000)
+    finally:
+        sql(f"DELETE FROM tenants WHERE slug = '{slug}'")
+        sql(f"DELETE FROM users WHERE email = '{email}'")
+        sql("UPDATE feature_flags SET enabled_globally = false WHERE key = 'self_signup'")
+
+
+def t_fotografias_de_capa_e_de_servico(ctx):
+    reset()
+    png = make_png("/tmp/e2e-capa.png")
+    sql(f"DELETE FROM tenant_images")
+    owner = ctx().new_page()
+    login_owner(owner)
+    owner.get_by_role("button", name="Mais").last.click()
+    owner.wait_for_selector("text=Fotografia de capa", timeout=10000)
+    owner.locator("section[aria-label='Fotografia de capa'] input[type=file]").set_input_files(png)
+    owner.wait_for_selector("section[aria-label='Fotografia de capa'] img", timeout=15000)
+    check(sql("SELECT count(*) FROM tenant_images WHERE kind = 'cover'") == "1", "a capa devia estar guardada")
+    ct = sql("SELECT content_type FROM tenant_images WHERE kind = 'cover'")
+    check(ct in ("image/webp", "image/jpeg", "image/png"), f"tipo da capa: {ct}")
+    # Fotografia de um serviço, a partir do formulário de edição.
+    owner.get_by_role("button", name="Serviços").last.click()
+    owner.get_by_role("button", name="Editar").first.click()
+    owner.locator("input[type=file]").last.set_input_files(make_png("/tmp/e2e-servico.png", 600, 600, (120, 60, 30)))
+    owner.wait_for_selector("text=Remover", timeout=15000)
+    check(sql("SELECT count(*) FROM tenant_images WHERE kind = 'service'") == "1", "a fotografia do serviço devia estar guardada")
+    # O cliente vê as duas, e as imagens carregam mesmo (não ficam partidas).
+    customer = ctx().new_page()
+    customer.goto(CUSTOMER + "/", wait_until="networkidle")
+    customer.wait_for_selector("img[src*='/api/v1/public/images/cover']", timeout=15000)
+    customer.wait_for_selector("img[src*='/api/v1/public/images/service/']", timeout=15000)
+    widths = customer.evaluate("""() => Array.from(document.querySelectorAll("img[src*='/api/v1/public/images/']"))
+        .map(i => new Promise(res => i.complete ? res(i.naturalWidth) : (i.onload = () => res(i.naturalWidth), i.onerror = () => res(0))))""")
+    widths = customer.evaluate("""() => Promise.all(Array.from(document.querySelectorAll("img[src*='/api/v1/public/images/']"))
+        .map(i => new Promise(res => i.complete ? res(i.naturalWidth) : (i.onload = () => res(i.naturalWidth), i.onerror = () => res(0)))))""")
+    check(widths and all(w > 0 for w in widths), f"as fotografias devem carregar: {widths}")
+    # Remover a capa volta ao ecrã sem fotografia própria (recarrega para fechar o formulário do serviço).
+    owner.reload(wait_until="networkidle")
+    owner.wait_for_selector("text=Resumo de hoje", timeout=15000)
+    owner.get_by_role("button", name="Mais").last.click()
+    owner.locator("section[aria-label='Fotografia de capa']").get_by_role("button", name="Remover").click()
+    owner.wait_for_selector("section[aria-label='Fotografia de capa'] >> text=Sem fotografia", timeout=10000)
+    check(sql("SELECT count(*) FROM tenant_images WHERE kind = 'cover'") == "0", "a capa devia ter sido removida")
+    sql("DELETE FROM tenant_images")
+
+
+TESTS = [t_recuperar_palavra_passe_pelo_ecra, t_registo_de_uma_barbearia_nova_com_7_dias, t_fotografias_de_capa_e_de_servico, t_cliente_marca_e_a_gestao_ve, t_pedido_de_horario_proposta_e_aceite, t_conversa_da_marcacao_e_aviso_de_atraso, t_recusar_pedido_bloquear_e_desligar_mensagens, t_horario_ocupado_nao_deixa_marcar_duas_vezes, t_marcacoes_simultaneas_so_uma_ganha, t_limite_de_pedidos_por_ip,
          t_aprovacao_da_barbearia, t_alerta_de_nova_marcacao_e_pendentes_de_qualquer_dia, t_recusar_avisa_o_cliente_com_dois_toques,
          t_aviso_aberta_fechada_chega_ao_cliente, t_cliente_cancela_e_o_horario_volta, t_cliente_reagenda,
          t_formulario_recusa_dados_invalidos_e_aceita_os_validos, t_duplo_clique_em_confirmar_cria_uma_so_marcacao,

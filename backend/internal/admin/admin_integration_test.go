@@ -89,26 +89,15 @@ func newAdminEnv(t *testing.T) *adminEnv {
 	})
 
 	authSvc := auth.NewService(pool, false)
-	authSvc.EnableDemo()
-	if err := auth.EnsureDemoUsers(ctx, pool, "admin-it-"+e.unique); err != nil {
-		t.Fatalf("demo users: %v", err)
-	}
-	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE is_demo = true`)
-	})
 	h := NewHandler(pool)
 	r := chi.NewRouter()
 	r.Post("/auth/login", authSvc.LoginHandler())
-	r.Get("/auth/demo", authSvc.DemoStatusHandler())
-	r.Post("/auth/demo", authSvc.DemoLoginHandler())
 	r.Group(func(r chi.Router) {
 		r.Use(authSvc.RequireAuth)
-		r.Use(authSvc.DemoGuard)
 		r.Post("/auth/password", authSvc.ChangePasswordHandler())
 	})
 	r.Group(func(r chi.Router) {
 		r.Use(authSvc.RequireAuth)
-		r.Use(authSvc.DemoGuard)
 		r.Use(authSvc.RequireSuperadmin)
 		r.Get("/admin/overview", h.OverviewHandler())
 		r.Get("/admin/tenants", h.ListTenantsHandler())
@@ -125,7 +114,6 @@ func newAdminEnv(t *testing.T) *adminEnv {
 	})
 	r.Group(func(r chi.Router) {
 		r.Use(authSvc.RequireAuth)
-		r.Use(authSvc.DemoGuard)
 		bh := business.NewHandler(pool, business.NewSSEBroker())
 		r.Get("/business/branding", bh.GetBrandingHandler())
 		r.Put("/business/branding/logo", bh.SetLogoHandler())
@@ -243,8 +231,7 @@ func TestIntegrationAdminOverviewAndTenants(t *testing.T) {
 	if found == nil {
 		t.Fatal("estabelecimento de teste em falta na listagem")
 	}
-	// Members inclui o gestor de demonstração criado no ambiente de teste.
-	if found.Professionals != 1 || found.Members != 2 || found.Bookings30d != 1 || found.Status != "active" {
+	if found.Professionals != 1 || found.Members != 1 || found.Bookings30d != 1 || found.Status != "active" {
 		t.Fatalf("contagens incorretas: %+v", *found)
 	}
 }
@@ -397,4 +384,16 @@ func TestIntegrationLoginRateLimit(t *testing.T) {
 	if rec := e.do(http.MethodPost, "/auth/login", map[string]string{"email": e.email("super"), "password": testPassword}, nil); rec.Code != http.StatusOK {
 		t.Fatalf("limite não deve afetar outras contas: %d", rec.Code)
 	}
+}
+
+// status faz um pedido ao router de teste e devolve só o código HTTP.
+func (e *adminEnv) status(method, path, body string, ck *http.Cookie) int {
+	req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	if ck != nil {
+		req.AddCookie(ck)
+	}
+	rec := httptest.NewRecorder()
+	e.router.ServeHTTP(rec, req)
+	return rec.Code
 }

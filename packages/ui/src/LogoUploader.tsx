@@ -34,6 +34,9 @@ export async function prepareLogo(file: File): Promise<string> {
       // base64 → bytes aproximados
       if (dataUrl.startsWith("data:image/webp") && (dataUrl.length - 23) * 0.75 <= MAX_BYTES) return dataUrl;
     }
+    // O Safari não gera WebP no canvas: recorre a PNG, que mantém a transparência do logo.
+    const png = canvas.toDataURL("image/png");
+    if (png.startsWith("data:image/png") && (png.length - png.indexOf(",") - 1) * 0.75 <= MAX_BYTES) return png;
   }
   throw new Error("A imagem continua demasiado pesada. Tente um logo mais simples.");
 }

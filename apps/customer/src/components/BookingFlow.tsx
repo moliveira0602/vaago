@@ -878,7 +878,10 @@ export function BookingFlow() {
                       ].join(" ")}
                     >
                       <span className="relative h-[84px] w-[84px] shrink-0 overflow-hidden rounded-[16px] bg-[var(--color-surface-secondary)]">
-                        <Image src={SERVICE_PHOTOS[index % SERVICE_PHOTOS.length] ?? SERVICE_PHOTOS[0]!} alt="" fill sizes="84px" className="object-cover" />
+                        {service.imageUrl
+                          // eslint-disable-next-line @next/next/no-img-element -- fotografia do serviço, servida pela API
+                          ? <img src={service.imageUrl} alt="" className="h-full w-full object-cover" />
+                          : <Image src={SERVICE_PHOTOS[index % SERVICE_PHOTOS.length] ?? SERVICE_PHOTOS[0]!} alt="" fill sizes="84px" className="object-cover" />}
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="block text-[16px] font-semibold leading-snug">{service.name}</span>

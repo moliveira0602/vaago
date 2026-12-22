@@ -192,6 +192,7 @@ func (h *Handler) SitemapHandler() http.HandlerFunc {
 		}
 		set := urlSet{Xmlns: "http://www.sitemaps.org/schemas/sitemap/0.9"}
 		set.URLs = append(set.URLs, sitemapURL{Loc: h.cfg.SiteURL() + "/"}) // a home comercial
+		set.URLs = append(set.URLs, sitemapURL{Loc: h.cfg.SiteURL() + "/termos/"}, sitemapURL{Loc: h.cfg.SiteURL() + "/privacidade/"})
 		for _, e := range entries {
 			set.URLs = append(set.URLs, sitemapURL{Loc: h.cfg.PageURL(e.Slug), LastMod: e.UpdatedAt.UTC().Format("2006-01-02")})
 		}

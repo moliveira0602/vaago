@@ -111,7 +111,7 @@ func (r *Repository) GetPublicProfile(ctx context.Context, tenantID uuid.UUID) (
 		SELECT t.id, t.slug, t.name, t.status::text, t.timezone, t.locale, t.currency, t.phone_e164,
 		       l.address_line1, l.city, ts.cancellation_notice_hours, ts.cancellation_policy_text,
 		       COALESCE('data:' || tl.content_type || ';base64,' || translate(encode(tl.data, 'base64'), E'\n', ''), b.logo_url),
-		       b.cover_photo_url, b.primary_color, b.primary_dark_color,
+		       COALESCE('/api/v1/public/images/cover?v=' || ti.etag, b.cover_photo_url), b.primary_color, b.primary_dark_color,
 		       b.primary_light_color, b.background_color, b.surface_color,
 		       COALESCE(ts.shop_status, ''), ts.shop_status_message, ts.shop_status_until, ts.messages_enabled
 		FROM tenants t
@@ -119,6 +119,7 @@ func (r *Repository) GetPublicProfile(ctx context.Context, tenantID uuid.UUID) (
 		JOIN tenant_settings ts ON ts.tenant_id = t.id
 		JOIN tenant_branding b ON b.tenant_id = t.id
 		LEFT JOIN tenant_logos tl ON tl.tenant_id = t.id
+		LEFT JOIN tenant_images ti ON ti.tenant_id = t.id AND ti.kind = 'cover' AND ti.ref_id = t.id
 		WHERE t.id = $1 AND t.status = 'active'
 		LIMIT 1
 	`

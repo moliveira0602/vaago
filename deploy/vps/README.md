@@ -25,10 +25,16 @@ Conta cPanel `vaagonline` (sem root). Tudo vive em `~/vaggo` e `~/public_html`.
 Precisa da chave SSH autorizada e, para `api`, de Go (`GO=/caminho/go`).
 
 ## Nova barbearia
-1. Painel superadmin → Nova barbearia (identificador = subdomínio, p.ex. `corte-fino`).
-2. Criar o subdomínio (SSL incluído): `uapi SubDomain addsubdomain domain=corte-fino rootdomain=vaago.online dir=public_html/corte-fino.vaago.online`
+Automático: o comando `provision` (cron de minuto a minuto, instalado com `scripts/provision-cron.sh`) procura barbearias em
+`onboarding` ou `active` sem pasta em `public_html/<slug>.vaago.online`, cria o subdomínio com `uapi SubDomain addsubdomain`,
+copia a app do cliente (`~/vaggo/releases/vaggo-customer.zip`) e pede `uapi SSL start_autossl_check`. É idempotente.
+O log fica em `~/vaggo/logs/provision.log`. O certificado HTTPS pode demorar alguns minutos (AutoSSL).
+
+Manual (se o cron não estiver instalado):
+1. Superadmin → Nova barbearia (identificador = subdomínio, p.ex. `corte-fino`), ou o registo online.
+2. `uapi SubDomain addsubdomain domain=corte-fino rootdomain=vaago.online dir=public_html/corte-fino.vaago.online`
    e `uapi SSL start_autossl_check`.
-3. `scripts/deploy-vps.sh web` (copia a app do cliente para a pasta nova).
+3. Copiar a app do cliente para a pasta nova (`unzip -oq ~/vaggo/releases/vaggo-customer.zip -d ~/public_html/corte-fino.vaago.online`).
 
 ## Limites conhecidos
 - O proxy em PHP serve para já, mas o `ProxyPass` do Apache é melhor (menos processos, tempo real sem

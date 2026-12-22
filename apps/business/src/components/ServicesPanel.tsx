@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { BottomSheet, Button, EmptyState } from "@vaggo/ui";
+import { BottomSheet, Button, EmptyState, PhotoUploader } from "@vaggo/ui";
 import { formatCurrency, formatDurationMinutes } from "@vaggo/config";
 
 interface Professional {
@@ -19,6 +19,7 @@ interface Service {
   priceCents: number;
   isActive: boolean;
   professionalIds: string[];
+  imageUrl?: string | null;
 }
 
 interface ServiceForm {
@@ -56,6 +57,8 @@ export function ServicesPanel({ professionals }: { professionals: Professional[]
   const [editing, setEditing] = useState<Service | "new" | null>(null);
   const [form, setForm] = useState<ServiceForm>(emptyForm);
   const [saving, setSaving] = useState(false);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -74,8 +77,45 @@ export function ServicesPanel({ professionals }: { professionals: Professional[]
 
   useEffect(() => { void load(); }, [load]);
 
+  async function savePhoto(serviceId: string, dataUrl: string) {
+    setPhotoBusy(true);
+    setPhotoError(null);
+    try {
+      const res = await fetch(`/api/v1/business/images/service/${serviceId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dataUrl }),
+      });
+      const data = (await res.json().catch(() => null)) as { url?: string; error?: string } | null;
+      if (!res.ok || !data?.url) throw new Error(data?.error ?? "Não foi possível guardar a fotografia.");
+      const url = data.url;
+      setServices((list) => list.map((s) => (s.id === serviceId ? { ...s, imageUrl: url } : s)));
+      setEditing((cur) => (cur && cur !== "new" && cur.id === serviceId ? { ...cur, imageUrl: url } : cur));
+    } catch (e) {
+      setPhotoError(e instanceof Error ? e.message : "Erro de ligação ao servidor.");
+    } finally {
+      setPhotoBusy(false);
+    }
+  }
+
+  async function removePhoto(serviceId: string) {
+    setPhotoBusy(true);
+    setPhotoError(null);
+    try {
+      const res = await fetch(`/api/v1/business/images/service/${serviceId}`, { method: "DELETE" });
+      if (!res.ok) throw new Error("Não foi possível remover a fotografia.");
+      setServices((list) => list.map((s) => (s.id === serviceId ? { ...s, imageUrl: null } : s)));
+      setEditing((cur) => (cur && cur !== "new" && cur.id === serviceId ? { ...cur, imageUrl: null } : cur));
+    } catch (e) {
+      setPhotoError(e instanceof Error ? e.message : "Erro de ligação ao servidor.");
+    } finally {
+      setPhotoBusy(false);
+    }
+  }
+
   function openForm(service?: Service) {
     setError(null);
+    setPhotoError(null);
     setEditing(service ?? "new");
     setForm(service ? {
       name: service.name,
@@ -141,7 +181,11 @@ export function ServicesPanel({ professionals }: { professionals: Professional[]
       {!loading && services.length === 0 ? <EmptyState title="Sem serviços" description="Adicione o primeiro serviço para permitir marcações online." /> : null}
       {services.map((service) => (
         <div key={service.id} className="flex items-center justify-between gap-3 rounded-[20px] bg-[var(--color-surface)] shadow-[var(--shadow-sm)] p-4">
-          <div className="min-w-0">
+          {service.imageUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element -- miniatura servida pela API
+            <img src={service.imageUrl} alt="" className="h-12 w-12 shrink-0 rounded-[12px] object-cover" />
+          ) : null}
+          <div className="min-w-0 flex-1">
             <p className="text-[15px] font-semibold">{service.name}{!service.isActive ? <span className="ml-2 text-[12px] font-normal text-[var(--color-text-secondary)]">Inativo</span> : null}</p>
             <p className="text-[13px] text-[var(--color-text-secondary)]">{formatDurationMinutes(service.durationMinutes)} · {formatCurrency(service.priceCents)}</p>
             <p className="text-[12px] text-[var(--color-text-secondary)]">{service.professionalIds.length} profissionais</p>
@@ -171,6 +215,24 @@ export function ServicesPanel({ professionals }: { professionals: Professional[]
               ))}
             </div>
           </fieldset>
+          {editing && editing !== "new" ? (
+            <PhotoUploader
+              label="Fotografia do serviço"
+              hint="Opcional. Aparece ao cliente na escolha do serviço."
+              photoUrl={editing.imageUrl ?? null}
+              aspect={1}
+              maxSide={640}
+              maxBytes={130 * 1024}
+              previewWidth={84}
+              busy={photoBusy}
+              error={photoError}
+              onUpload={(dataUrl) => savePhoto(editing.id, dataUrl)}
+              onRemove={() => removePhoto(editing.id)}
+              onError={setPhotoError}
+            />
+          ) : editing === "new" ? (
+            <p className="text-[12px] text-[var(--color-text-secondary)]">Depois de guardar o serviço, podes juntar uma fotografia.</p>
+          ) : null}
           <label className="flex min-h-[44px] items-center gap-3 text-[14px]"><input type="checkbox" checked={form.isActive} onChange={(e) => setField("isActive", e.target.checked)} />Disponível para marcações</label>
           {error ? <p role="alert" className="text-[13px] text-[var(--color-error)]">{error}</p> : null}
           <Button type="submit" fullWidth isLoading={saving}>Guardar serviço</Button>

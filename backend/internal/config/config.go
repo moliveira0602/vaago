@@ -14,8 +14,6 @@ type Config struct {
 	CookieSecure         bool
 	AllowDevTenantHeader bool
 	BindAddr             string
-	DemoMode             bool
-	DemoTenantSlug       string
 	TrustLoopbackProxy   bool
 	CORSAllowedOrigins   []string
 	PlatformBaseDomain   string
@@ -46,8 +44,6 @@ func Load() Config {
 		AppEnv:               getEnv("APP_ENV", "development"),
 		Port:                 getEnv("API_PORT", "8080"),
 		BindAddr:             getEnv("API_BIND", ""),
-		DemoMode:             getEnv("DEMO_MODE", "false") == "true",
-		DemoTenantSlug:       getEnv("DEMO_TENANT_SLUG", "barbearia-central"),
 		TrustLoopbackProxy:   getEnv("TRUST_LOOPBACK_PROXY", "false") == "true",
 		DatabaseURL:          getEnv("DATABASE_URL", "postgres://vaggo:vaggo_dev_password_change_me@localhost:5432/vaggo?sslmode=disable"),
 		SessionSecret:        getEnv("SESSION_SECRET", ""),

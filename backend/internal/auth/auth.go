@@ -34,7 +34,6 @@ type User struct {
 	Email        string       `json:"email"`
 	FullName     string       `json:"fullName"`
 	IsSuperadmin bool         `json:"isSuperadmin"`
-	IsDemo       bool         `json:"isDemo"`
 	Memberships  []Membership `json:"memberships"`
 }
 
@@ -45,8 +44,6 @@ type Service struct {
 	// accountLimiter limita falhas por conta, independentemente do IP: RealIP confia em cabeçalhos
 	// X-Forwarded-For enviados pelo cliente, pelo que o limite por IP sozinho pode ser contornado.
 	accountLimiter *loginLimiter
-	demoEnabled    bool
-	demoLimiter    *loginLimiter
 }
 
 func NewService(pool *pgxpool.Pool, cookieSecure bool) *Service {
@@ -279,9 +276,9 @@ func UserFromContext(ctx context.Context) (*User, bool) {
 func (s *Service) loadUser(ctx context.Context, userID uuid.UUID) (*User, error) {
 	var u User
 	err := s.pool.QueryRow(ctx,
-		`SELECT id, email, full_name, is_superadmin, is_demo FROM users WHERE id = $1 AND is_active = true`,
+		`SELECT id, email, full_name, is_superadmin FROM users WHERE id = $1 AND is_active = true`,
 		userID,
-	).Scan(&u.ID, &u.Email, &u.FullName, &u.IsSuperadmin, &u.IsDemo)
+	).Scan(&u.ID, &u.Email, &u.FullName, &u.IsSuperadmin)
 	if err != nil {
 		return nil, err
 	}

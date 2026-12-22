@@ -29,6 +29,7 @@ import (
 	"github.com/vaggo/backend/internal/inbox"
 	"github.com/vaggo/backend/internal/mailer"
 	"github.com/vaggo/backend/internal/onboarding"
+	"github.com/vaggo/backend/internal/passwordreset"
 	"github.com/vaggo/backend/internal/publicpage"
 	"github.com/vaggo/backend/internal/push"
 	"github.com/vaggo/backend/internal/recovery"
@@ -69,14 +70,6 @@ func main() {
 
 	tenantRepo := tenants.NewRepository(pool)
 	authSvc := auth.NewService(pool, cfg.CookieSecure)
-	if cfg.DemoMode {
-		authSvc.EnableDemo()
-		if err := auth.EnsureDemoUsers(ctx, pool, cfg.DemoTenantSlug); err != nil {
-			logger.Error("contas de demonstração não criadas", "error", err)
-		} else {
-			logger.Warn("modo demonstração ativo: qualquer pessoa pode entrar com o botão de demonstração", "tenant", cfg.DemoTenantSlug)
-		}
-	}
 	catalogHandler := catalog.NewHandler(pool)
 	availRepo := availability.NewRepository(pool)
 	pushGateway := push.NewGateway(pool, push.VAPIDConfig{
@@ -160,6 +153,8 @@ func main() {
 			r.Get("/public/tenant", tenants.PublicProfileHandler(tenantRepo))
 			r.Get("/public/manifest.webmanifest", tenants.PublicManifestHandler(tenantRepo))
 			r.Get("/public/services", catalogHandler.ListPublicServices())
+			r.Get("/public/images/cover", tenants.PublicImageHandler(pool, tenants.ImageCover))
+			r.Get("/public/images/service/{id}", tenants.PublicImageHandler(pool, tenants.ImageService))
 			r.Get("/public/professionals", catalogHandler.ListPublicProfessionals())
 			r.Get("/public/availability", bookingHandler.GetPublicAvailability())
 			r.Post("/public/bookings", bookingHandler.CreatePublicBooking())
@@ -187,13 +182,18 @@ func main() {
 
 		// Autenticação administrativa (Business & Superadmin)
 		r.Post("/auth/login", authSvc.LoginHandler())
-		r.Get("/auth/demo", authSvc.DemoStatusHandler())
-		r.Post("/auth/demo", authSvc.DemoLoginHandler())
+		resetMail := mailer.New(mailer.Config{Host: cfg.SMTPHost, Port: cfg.SMTPPort, User: cfg.SMTPUser, Password: cfg.SMTPPassword, From: cfg.SMTPFrom, FromName: "Vaago"})
+		resetScheme := "https"
+		if !cfg.CookieSecure {
+			resetScheme = "http"
+		}
+		resetHandler := passwordreset.NewHandler(pool, resetMail, resetScheme+"://app."+cfg.PlatformBaseDomain, logger)
+		r.Post("/auth/forgot", resetHandler.RequestHandler())
+		r.Post("/auth/reset", resetHandler.ConfirmHandler())
 		r.Post("/auth/logout", authSvc.LogoutHandler())
 
 		r.Group(func(r chi.Router) {
 			r.Use(authSvc.RequireAuth)
-			r.Use(authSvc.DemoGuard)
 			r.Get("/auth/me", authSvc.MeHandler())
 			r.Post("/auth/password", authSvc.ChangePasswordHandler())
 
@@ -236,6 +236,11 @@ func main() {
 			r.Put("/business/shop-status", businessHandler.UpdateShopStatusHandler())
 			r.Put("/business/branding/logo", businessHandler.SetLogoHandler())
 			r.Delete("/business/branding/logo", businessHandler.DeleteLogoHandler())
+			r.Get("/business/images/cover", businessHandler.CoverHandler())
+			r.Put("/business/images/cover", businessHandler.SetImageHandler(tenants.ImageCover))
+			r.Delete("/business/images/cover", businessHandler.DeleteImageHandler(tenants.ImageCover))
+			r.Put("/business/images/service/{id}", businessHandler.SetImageHandler(tenants.ImageService))
+			r.Delete("/business/images/service/{id}", businessHandler.DeleteImageHandler(tenants.ImageService))
 			r.Get("/business/events", businessHandler.SSEHandler())
 			r.Get("/business/professionals/access", businessHandler.ListProfessionalAccessHandler())
 			r.Post("/business/professionals/{id}/access", businessHandler.CreateProfessionalAccessHandler())

@@ -94,7 +94,7 @@ export function SignupForm({ onDone, onCancel }: { onDone: (user: AuthUser) => v
       <div className="mb-6">
         <VaagoLogo height={40} />
         <h1 className="mt-8 text-[28px] font-bold leading-tight tracking-[-0.03em]">Cria a tua barbearia na Vaago</h1>
-        <p className="mt-1.5 text-[15px] text-[var(--color-text-secondary)]">30 dias de experimentação, sem fidelização e sem comissões. Não precisas de cartão.</p>
+        <p className="mt-1.5 text-[15px] text-[var(--color-text-secondary)]">7 dias de experimentação gratuita, sem fidelização e sem comissões. Não precisas de cartão.</p>
       </div>
       <div className="rounded-[24px] bg-[var(--color-surface)] p-6 shadow-[var(--shadow-md)]">
         <form onSubmit={submit} className="space-y-4">

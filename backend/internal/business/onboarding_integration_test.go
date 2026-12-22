@@ -155,7 +155,7 @@ func TestIntegrationSelfSignupAndOnboarding(t *testing.T) {
 		FROM tenants t JOIN tenant_subscriptions s ON s.tenant_id = t.id WHERE t.slug = $1`, slug).Scan(&status, &plan, &subStatus, &trialDays); err != nil {
 		t.Fatalf("estado inicial não encontrado: %v", err)
 	}
-	if status != "onboarding" || plan != "solo" || subStatus != "trialing" || trialDays < 29 || trialDays > 30 {
+	if status != "onboarding" || plan != "solo" || subStatus != "trialing" || trialDays < 6 || trialDays > 7 {
 		t.Fatalf("estado inicial: %s/%s/%s, trial %.1f dias", status, plan, subStatus, trialDays)
 	}
 	var terms *string

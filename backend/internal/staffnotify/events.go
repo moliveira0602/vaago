@@ -261,14 +261,14 @@ func (n *Notifier) SubscriptionChanged(ctx context.Context, tenantID uuid.UUID, 
 
 var monthsLong = []string{"", "janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"}
 
-// CheckTrials avisa os donos quando o período experimental está a acabar (até 7 dias) ou acabou há pouco.
+// CheckTrials avisa os donos quando o período experimental está a acabar (nos últimos 3 dias) ou acabou há pouco.
 // É idempotente: cada fase só sai uma vez por período experimental, mesmo que corra de hora a hora.
 func (n *Notifier) CheckTrials(ctx context.Context, now time.Time) error {
 	rows, err := n.D.Pool.Query(ctx, `
 		SELECT s.tenant_id, t.name, s.trial_ends_at
 		FROM tenant_subscriptions s JOIN tenants t ON t.id = s.tenant_id
 		WHERE s.status = 'trialing' AND s.trial_ends_at IS NOT NULL AND t.status IN ('active', 'onboarding')
-		  AND s.trial_ends_at < $1::timestamptz + interval '7 days'
+		  AND s.trial_ends_at < $1::timestamptz + interval '3 days'
 		  AND s.trial_ends_at > $1::timestamptz - interval '3 days'`, now)
 	if err != nil {
 		return err
@@ -302,7 +302,7 @@ func (n *Notifier) CheckTrials(ctx context.Context, now time.Time) error {
 			line = "Escolhe o plano que queres manter para continuares com tudo ativo."
 		default:
 			days := int((remaining + 24*time.Hour - 1) / (24 * time.Hour))
-			phase, title = "7d", fmt.Sprintf("O teu período experimental termina em %d dias", days)
+			phase, title = "3d", fmt.Sprintf("O teu período experimental termina em %d dias", days)
 			line = "Ainda vais a tempo de escolher o plano que queres manter."
 		}
 		event := EventTrialEnding

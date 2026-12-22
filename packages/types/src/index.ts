@@ -112,7 +112,6 @@ export interface AuthUser {
   email: string;
   fullName: string;
   isSuperadmin: boolean;
-  isDemo?: boolean;
   memberships: Array<{
     tenantId: string;
     tenantSlug: string;

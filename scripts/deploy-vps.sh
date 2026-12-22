@@ -24,6 +24,8 @@ if [[ $what == site || $what == all ]]; then
   # Home comercial (index.html, style.css, script.js, motion.js, pricing.js) e páginas públicas. Não toca em pitch/ nem no resto de assets/.
   "${SCP[@]}" "$ROOT/deploy/vps/home/index.html" "$ROOT/deploy/vps/home/style.css" "$ROOT/deploy/vps/home/script.js" "$HOST:vaggo/releases/"
   "${SCP[@]}" "$ROOT/deploy/vps/home/assets/motion.js" "$ROOT/deploy/vps/home/assets/pricing.js" "$HOST:vaggo/releases/"
+  "${SCP[@]}" "$ROOT/deploy/vps/home/termos/index.html" "$HOST:vaggo/releases/termos.html"
+  "${SCP[@]}" "$ROOT/deploy/vps/home/privacidade/index.html" "$HOST:vaggo/releases/privacidade.html"
   "${SCP[@]}" "$ROOT/deploy/vps/api-proxy.php" "$HOST:vaggo/releases/_api.php"
   "${SCP[@]}" "$ROOT/deploy/vps/htaccess-home" "$HOST:vaggo/releases/htaccess-home"
   "${SCP[@]}" "$ROOT/deploy/vps/home/assets/og-vaago.png" "$HOST:vaggo/releases/og-vaago.png"
@@ -38,7 +40,8 @@ if [[ $what == site || $what == all ]]; then
     cp "$R/script.js" script.js.new; mv -f script.js.new script.js
     cp "$R/motion.js" assets/motion.js.new; mv -f assets/motion.js.new assets/motion.js
     cp "$R/pricing.js" assets/pricing.js.new; mv -f assets/pricing.js.new assets/pricing.js
-    mkdir -p assets/fonts
+    mkdir -p assets/fonts termos privacidade
+    cp "$R/termos.html" termos/index.html; cp "$R/privacidade.html" privacidade/index.html
     cp "$R/og-vaago.png" assets/og-vaago.png; cp "$R/plus-jakarta-sans-latin.woff2" assets/fonts/plus-jakarta-sans-latin.woff2
     cp "$R/_api.php" _api.php.new; mv -f _api.php.new _api.php
     cp "$R/htaccess-home" .htaccess.new; mv -f .htaccess.new .htaccess
@@ -58,13 +61,13 @@ if [[ $what == api || $what == all ]]; then
       echo "É preciso Go (GO=...) ou Docker para compilar a API." >&2; exit 1
     fi
   }
-  for c in api worker migrate bootstrap; do
+  for c in api worker migrate bootstrap provision; do
     build_bin "$c"
     "${SCP[@]}" "$ROOT/dist-vps/bin/$c" "$HOST:vaggo/bin/$c.new"
   done
   # Reinício sem janela morta: espera que o processo antigo saia (o supervisor só arranca um novo quando
   # já não há nenhum) e só dá o deploy por feito quando a API responde. Falha alto se não responder.
-  "${SSH[@]}" 'V=$HOME/vaggo; cd $V/bin; for c in api worker migrate bootstrap; do chmod 700 $c.new; mv -f $c.new $c; done
+  "${SSH[@]}" 'V=$HOME/vaggo; cd $V/bin; for c in api worker migrate bootstrap provision; do chmod 700 $c.new; mv -f $c.new $c; done
     set -a; . $V/.env; set +a; $V/bin/migrate
     started=$(date +%s)
     pkill -u $(id -u) -x api; pkill -u $(id -u) -x worker

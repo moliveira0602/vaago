@@ -374,10 +374,16 @@ func TestIntegrationTrialReminders(t *testing.T) {
 	if len(f.mail.sent) != 0 {
 		t.Fatalf("trial longe não avisa: %d", len(f.mail.sent))
 	}
-	set(now.Add(5*24*time.Hour + time.Hour)) // 6 dias: aviso "termina em 6 dias", só ao dono
+	// Com 7 dias de experimentação, um registo novo (≈7 dias) não pode avisar logo no primeiro dia.
+	set(now.Add(6*24*time.Hour + 20*time.Hour))
 	run()
-	if len(f.mail.sent) != 1 || f.mail.sent[0].To != f.emails[f.owner] || !strings.Contains(f.mail.sent[0].Subject, "termina em 6 dias") {
-		t.Fatalf("aviso de 7 dias: %+v", f.mail.sent)
+	if len(f.mail.sent) != 0 {
+		t.Fatalf("um período recém-criado não avisa: %d", len(f.mail.sent))
+	}
+	set(now.Add(2*24*time.Hour + time.Hour)) // 3 dias: aviso "termina em 3 dias", só ao dono
+	run()
+	if len(f.mail.sent) != 1 || f.mail.sent[0].To != f.emails[f.owner] || !strings.Contains(f.mail.sent[0].Subject, "termina em 3 dias") {
+		t.Fatalf("aviso de 3 dias: %+v", f.mail.sent)
 	}
 	run()
 	run() // o job corre de hora a hora: não repete

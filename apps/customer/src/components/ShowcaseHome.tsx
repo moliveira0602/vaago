@@ -281,7 +281,10 @@ export function ShowcaseHome({ messageEntry,
             ) : null}
             <InstallPrompt className="mb-3" storageKey="vaago:install:customer" minVisits={3} title="Torna a próxima marcação ainda mais rápida." description="Adiciona a Vaago ao teu ecrã principal." />
             <div className={styles.promo}>
-              <Image src="/images/barber-promo.png" alt="Barbeiro a tratar de um cliente" fill priority sizes="260px" className={styles.promoPhoto} />
+              {tenant.branding?.coverPhotoUrl
+                // eslint-disable-next-line @next/next/no-img-element -- fotografia da barbearia, servida pela API
+                ? <img src={tenant.branding.coverPhotoUrl} alt={`Fotografia de ${tenant.name}`} className={styles.promoPhoto} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />
+                : <Image src="/images/barber-promo.png" alt="Barbeiro a tratar de um cliente" fill priority sizes="260px" className={styles.promoPhoto} />}
               <div className={styles.promoShade} />
               <div className={styles.promoCopy}>
                 <strong>O próximo corte começa aqui.</strong>
@@ -306,7 +309,10 @@ export function ShowcaseHome({ messageEntry,
                 {filteredServices.map((service, index) => (
                   <button type="button" className={styles.serviceCard} key={service.id} onClick={() => openService(service.id)}>
                     <span className={styles.serviceImage}>
-                      <Image src={index === 0 ? "/images/barber-card.png" : "/images/barber-detail.png"} alt="" fill sizes="120px" />
+                      {service.imageUrl
+                        // eslint-disable-next-line @next/next/no-img-element -- fotografia do serviço, servida pela API
+                        ? <img src={service.imageUrl} alt="" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />
+                        : <Image src={index === 0 ? "/images/barber-card.png" : "/images/barber-detail.png"} alt="" fill sizes="120px" />}
                     </span>
                     <span className={styles.serviceName}>{service.name}</span>
                     <span className={styles.serviceBottom}>
@@ -349,7 +355,10 @@ export function ShowcaseHome({ messageEntry,
 
         <section className={`${styles.phone} ${styles.detailPhone} ${screenClass("detail")}`} aria-label="Escolha de horário" aria-hidden={screen !== "detail"} inert={screen !== "detail"}>
           <div className={styles.detailPhotoWrap}>
-            <Image src="/images/barber-detail.png" alt="Barbeiro a cuidar da barba de um cliente" fill sizes="260px" className={styles.detailPhoto} />
+            {featuredService?.imageUrl ?? tenant.branding?.coverPhotoUrl
+              // eslint-disable-next-line @next/next/no-img-element -- fotografia da barbearia, servida pela API
+              ? <img src={featuredService?.imageUrl ?? tenant.branding?.coverPhotoUrl ?? ""} alt="" className={styles.detailPhoto} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />
+              : <Image src="/images/barber-detail.png" alt="Barbeiro a cuidar da barba de um cliente" fill sizes="260px" className={styles.detailPhoto} />}
             <StatusBar light />
             <div className={styles.detailPhotoActions}>
               <button type="button" aria-label="Voltar ao catálogo" onClick={() => setScreen("home")}><ArrowLeft size={17} /></button>

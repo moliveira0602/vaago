@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"html"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -253,7 +254,7 @@ func (s *Signup) SignupHandler() http.HandlerFunc {
 				return
 			}
 		}
-		if err := entitlements.Assign(ctx, tx, entitlements.AssignInput{TenantID: tenantID, PlanKey: "solo", Status: "trialing", TrialDays: 30}, time.Now()); err != nil {
+		if err := entitlements.Assign(ctx, tx, entitlements.AssignInput{TenantID: tenantID, PlanKey: "solo", Status: "trialing", TrialDays: 7}, time.Now()); err != nil {
 			fail(err)
 			return
 		}
@@ -280,6 +281,7 @@ func (s *Signup) SignupHandler() http.HandlerFunc {
 			s.logger.Error("sessão após registo", "error", err)
 		}
 		go s.notifyTeam(req.Name, req.Slug)
+		go s.welcomeOwner(req.Email, req.OwnerName, req.Name)
 		writeJSON(w, http.StatusCreated, map[string]string{"slug": req.Slug})
 	}
 }
@@ -301,3 +303,39 @@ func (s *Signup) notifyTeam(name, slug string) {
 		s.logger.Error("aviso de nova barbearia", "slug", slug, "error", err)
 	}
 }
+
+// welcomeOwner envia ao dono o e-mail de boas-vindas, com os primeiros passos. É em segundo plano e nunca
+// falha o registo: se o e-mail não sair, o cartão de onboarding na app diz o mesmo.
+func (s *Signup) welcomeOwner(to, ownerName, shop string) {
+	if s.mail == nil || !s.mail.Enabled() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	scheme := "https"
+	if s.baseDomain == "localhost" {
+		scheme = "http"
+	}
+	appURL := scheme + "://app." + s.baseDomain
+	first := ""
+	if f := strings.Fields(ownerName); len(f) > 0 {
+		first = ", " + f[0]
+	}
+	text := "Olá" + first + ".\n\nA conta de " + shop + " está criada e os teus 7 dias de experimentação já começaram. Sem cartão e sem fidelização.\n\n" +
+		"Para receberes a primeira marcação:\n" +
+		"1. Entra na app: " + appURL + "\n" +
+		"2. Segue o cartão \"Põe a tua barbearia a funcionar\": serviços, equipa e horários.\n" +
+		"3. Publica a página e partilha o link ou o QR Code com os teus clientes.\n\n" +
+		"Se precisares de ajuda, responde a este e-mail.\n\nVaago"
+	html := `<div style="font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:auto;color:#142C24;font-size:16px;line-height:1.5">` +
+		`<p>Olá` + htmlEscape(first) + `.</p>` +
+		`<p>A conta de <strong>` + htmlEscape(shop) + `</strong> está criada e os teus <strong>7 dias de experimentação</strong> já começaram. Sem cartão e sem fidelização.</p>` +
+		`<p>Para receberes a primeira marcação:</p><ol><li>Entra na app.</li><li>Segue o cartão «Põe a tua barbearia a funcionar»: serviços, equipa e horários.</li><li>Publica a página e partilha o link ou o QR Code com os teus clientes.</li></ol>` +
+		`<p style="margin:24px 0"><a href="` + htmlEscape(appURL) + `" style="background:#142C24;color:#fff;text-decoration:none;padding:14px 24px;border-radius:999px;font-weight:700;display:inline-block">Abrir a Vaago</a></p>` +
+		`<p style="font-size:14px;color:#46544d">Se precisares de ajuda, responde a este e-mail.</p></div>`
+	if err := s.mail.Send(ctx, mailer.Message{To: to, Subject: "Bem-vindo à Vaago: os teus 7 dias começaram", Text: text, HTML: html}); err != nil {
+		s.logger.Error("e-mail de boas-vindas", "error", err)
+	}
+}
+
+func htmlEscape(v string) string { return html.EscapeString(v) }
