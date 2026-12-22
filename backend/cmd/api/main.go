@@ -121,12 +121,13 @@ func main() {
 	})
 
 	r.Route("/api/v1", func(r chi.Router) {
+		// Preçário: público e sem barbearia (alimenta a landing da Vaago).
+		r.Get("/public/plans", entitlements.PublicPlansHandler(pool))
 		// Rotas públicas com resolução multi-tenant por Host / subdomínio
 		r.Group(func(r chi.Router) {
 			r.Use(tenants.TenantMiddleware(tenantRepo, cfg.PlatformBaseDomain, cfg.AllowDevTenantHeader))
 			r.Get("/public/tenant", tenants.PublicProfileHandler(tenantRepo))
 			r.Get("/public/manifest.webmanifest", tenants.PublicManifestHandler(tenantRepo))
-			r.Get("/public/plans", entitlements.PublicPlansHandler(pool))
 			r.Get("/public/services", catalogHandler.ListPublicServices())
 			r.Get("/public/professionals", catalogHandler.ListPublicProfessionals())
 			r.Get("/public/availability", bookingHandler.GetPublicAvailability())
