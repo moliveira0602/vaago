@@ -696,21 +696,29 @@ def t_partilha_link_e_qr_code(ctx):
     check("/b/e2e-barber" in owner.locator("body").inner_text(), "o link público devia aparecer")
 
 
-def t_admin_planos_barbearias_e_metricas(ctx):
-    page = ctx().new_page()
+def admin_login(page):
     page.goto(ADMIN + "/", wait_until="networkidle")
     page.fill("#admin-email", SUPERADMIN[0])
     page.fill("#admin-password", SUPERADMIN[1])
     page.get_by_role("button", name="Entrar").click()
     page.wait_for_selector("text=Plataforma", timeout=15000)
-    page.get_by_role("button", name=re.compile("Métricas")).first.click()
-    page.wait_for_selector("text=/[Ff]unil|[Vv]isitas|Marcações/", timeout=10000)
-    page.get_by_role("button", name=re.compile("Estabelecimentos")).first.click()
+
+
+def admin_nav(page, name):
+    page.locator("button:visible").filter(has_text=re.compile(name)).first.click()
+
+
+def t_admin_planos_barbearias_e_metricas(ctx):
+    page = ctx().new_page()
+    admin_login(page)
+    admin_nav(page, "Métricas")
+    page.get_by_text("Funil de marcação").wait_for(timeout=10000)
+    admin_nav(page, "Estabelecimentos")
     page.wait_for_selector("text=Barbearia E2E", timeout=10000)
     page.get_by_text("Barbearia E2E").first.click()
     page.wait_for_selector("text=Subscrição", timeout=10000)
     # Planos: alterar o preço do Solo reflete-se no preçário público, e repõe-se.
-    page.get_by_role("button", name=re.compile("Planos")).first.click()
+    admin_nav(page, "Planos")
     page.wait_for_selector("#p-solo", timeout=10000)
     old = page.input_value("#p-solo")
     solo_form = page.locator("form:has(#p-solo)")
@@ -725,8 +733,73 @@ def t_admin_planos_barbearias_e_metricas(ctx):
     page.wait_for_timeout(1200)
     st, plans = http("GET", API + "/api/v1/public/plans")
     check([p for p in plans["plans"] if p["key"] == "solo"][0]["priceCents"] == 1290, "o preço devia voltar a 12,90 €")
-    page.get_by_role("button", name=re.compile("Auditoria")).first.click()
-    page.wait_for_selector("text=/plan|tenant|auth/i", timeout=10000)
+    admin_nav(page, "Auditoria")
+    page.get_by_role("columnheader", name="Ação").wait_for(timeout=10000)
+
+
+def t_admin_ve_e_controla_utilizadores_clientes_e_marcacoes(ctx):
+    reset()
+    ref = book(ctx().new_page(), 3, "11:00", name="Rita Admin", phone="+351911000555")["ref"]
+    page = ctx().new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    admin_login(page)
+    # Visão geral: dashboard com crescimento e zona de atenção.
+    page.get_by_text("Crescimento", exact=True).wait_for(timeout=10000)
+    check(page.locator("text=/Tudo em ordem|Precisa de atenção/").count() >= 1, "a visão geral devia dizer se algo precisa de atenção")
+    page.wait_for_timeout(700)
+    page.screenshot(path="/tmp/e2e-admin-visao-geral.png", full_page=True)
+    # Clientes de todas as barbearias.
+    admin_nav(page, "Clientes")
+    page.get_by_placeholder("Nome, telefone ou e-mail").fill("Rita")
+    page.wait_for_selector("text=Rita Admin", timeout=10000)
+    check("+351911000555" in page.locator("body").inner_text() and "Barbearia E2E" in page.locator("body").inner_text(), "o cliente devia mostrar telefone e barbearia")
+    page.get_by_placeholder("Nome, telefone ou e-mail").fill("zzz-nao-existe")
+    page.get_by_text("Sem clientes", exact=True).wait_for(timeout=10000)
+    page.wait_for_timeout(700)
+    page.screenshot(path="/tmp/e2e-admin-clientes.png", full_page=True)
+    # Marcações.
+    admin_nav(page, "Marcações")
+    page.get_by_placeholder("Referência, cliente ou telefone").fill(ref)
+    page.wait_for_selector(f"text={ref}", timeout=10000)
+    check("Corte clássico" in page.locator("body").inner_text(), "a marcação devia mostrar o serviço")
+    page.wait_for_timeout(700)
+    page.screenshot(path="/tmp/e2e-admin-marcacoes.png", full_page=True)
+    # Utilizadores: desativar termina o acesso, reativar devolve-o.
+    admin_nav(page, "Utilizadores")
+    page.get_by_placeholder("Nome ou e-mail").fill(OWNER[0])
+    row = page.locator("tr", has_text=OWNER[0])
+    row.wait_for(timeout=10000)
+    row.get_by_role("button", name="Desativar").click()
+    row.get_by_role("button", name="Confirmar desativação").click()
+    row.get_by_text("Desativado", exact=True).wait_for(timeout=10000)
+    st, _ = http("POST", BUSINESS + "/api/v1/auth/login", {"email": OWNER[0], "password": OWNER[1]})
+    check(st in (401, 403), f"um acesso desativado não pode entrar: {st}")
+    page.wait_for_timeout(700)
+    page.screenshot(path="/tmp/e2e-admin-utilizadores.png", full_page=True)
+    row = page.locator("tr", has_text=OWNER[0])
+    row.get_by_role("button", name="Reativar").click()
+    row.get_by_role("button", name="Confirmar reativação").click()
+    page.locator("tr", has_text=OWNER[0]).get_by_text("Ativo", exact=True).wait_for(timeout=10000)
+    st, _ = http("POST", BUSINESS + "/api/v1/auth/login", {"email": OWNER[0], "password": OWNER[1]})
+    check(st == 200, f"depois de reativado devia entrar: {st}")
+    check(sql("SELECT count(*) FROM audit_logs WHERE action IN ('admin.user_deactivated','admin.user_activated')") == "2", "as duas ações ficam na auditoria")
+    # Estabelecimentos: pesquisa por dono, ficha com contas e proteção contra eliminar.
+    admin_nav(page, "Estabelecimentos")
+    page.get_by_placeholder("Nome, endereço ou e-mail do dono").fill(OWNER[0])
+    page.wait_for_selector("text=Barbearia E2E", timeout=10000)
+    page.wait_for_timeout(700)
+    page.screenshot(path="/tmp/e2e-admin-estabelecimentos.png", full_page=True)
+    page.get_by_text("Barbearia E2E").first.click()
+    page.get_by_role("tab", name="Contas e acessos").click()
+    page.wait_for_selector(f"text={OWNER[0]}", timeout=10000)
+    check("suspende primeiro" in page.locator("body").inner_text(), "uma barbearia ativa não se pode eliminar")
+    # Entregas e erros.
+    admin_nav(page, "Entregas e erros")
+    page.get_by_text("Fila com erros", exact=True).wait_for(timeout=10000)
+    page.wait_for_timeout(700)
+    page.screenshot(path="/tmp/e2e-admin-entregas.png", full_page=True)
+    check(not errors, f"erros na consola: {errors}")
 
 
 def t_offline_mostra_a_pagina_offline(ctx):
@@ -1092,7 +1165,7 @@ TESTS = [t_recuperar_palavra_passe_pelo_ecra, t_registo_de_uma_barbearia_nova_co
          t_marcar_com_dois_servicos_soma_preco_e_duracao, t_pagina_publica_sitemap_e_robots,
          t_sessao_da_barbearia_erro_login_e_terminar_sessao, t_ciclo_completo_do_atendimento, t_barbeiro_so_ve_o_seu_e_nao_decide,
          t_servicos_criar_e_o_cliente_ve, t_clientes_exportar_e_eliminar_dados, t_agenda_semana_e_mes_mostram_marcacoes,
-         t_faixa_de_dias_mostra_quantas_marcacoes_cada_dia_tem, t_partilha_link_e_qr_code, t_admin_planos_barbearias_e_metricas, t_offline_mostra_a_pagina_offline,
+         t_faixa_de_dias_mostra_quantas_marcacoes_cada_dia_tem, t_partilha_link_e_qr_code, t_admin_planos_barbearias_e_metricas, t_admin_ve_e_controla_utilizadores_clientes_e_marcacoes, t_offline_mostra_a_pagina_offline,
          t_marcar_com_rede_lenta, t_marcar_em_janela_de_computador,
          t_sse_dura_mais_de_30s_e_entrega_eventos, t_encerrar_a_api_com_streams_abertos_e_rapido]
 

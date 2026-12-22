@@ -22,7 +22,10 @@ if ($path === '/manifest.webmanifest') {
     $path = '/api/v1/public/manifest.webmanifest';
 }
 // Páginas públicas (HTML para pessoas e motores de pesquisa): só no domínio principal e só leitura.
-$public = (bool) preg_match('#^/(b/[a-z0-9-]{1,63}(/logo|/qr\.png)?|sitemap\.xml|robots\.txt|api/v1/public/(plans|signup/status))$#', $path);
+$page = (bool) preg_match('#^/(b/[a-z0-9-]{1,63}(/logo|/qr\.png)?|sitemap\.xml|robots\.txt)$#', $path);
+// Preçário e estado do registo: só leitura, mas também em app.vaago.online (o formulário de registo vive lá).
+$readonly = (bool) preg_match('#^/api/v1/public/(plans|signup/status)$#', $path);
+$public = $page || $readonly;
 if (!$public && (strpos($path, '/api/v1/') !== 0 || strpos($path, '..') !== false || !preg_match('#^/api/v1/[A-Za-z0-9._~%/\-]*$#', $path))) {
     fail(404, 'não encontrado');
 }
@@ -38,7 +41,7 @@ if (!in_array($method, ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'], true))
 if ($public && !in_array($method, ['GET', 'HEAD'], true)) {
     fail(405, 'método não permitido');
 }
-if ($public && !preg_match('/^(www\.)?vaago\.online$/', $host)) {
+if ($page && !preg_match('/^(www\.)?vaago\.online$/', $host)) {
     fail(404, 'não encontrado');
 }
 $body = null;

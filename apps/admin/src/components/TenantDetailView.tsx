@@ -4,12 +4,13 @@ import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import { Button, LogoUploader, Skeleton, StatusBadge } from "@vaggo/ui";
 import { SubscriptionSection } from "./SubscriptionSection";
-import { api, BOOKING_STATUS_LABEL, formatDateTime, formatEuro, STATUS_LABEL, type TenantDetail } from "../lib/api";
+import { api, BOOKING_STATUS_LABEL, formatDateTime, formatEuro, ROLE_LABEL, STATUS_LABEL, type TenantDetail } from "../lib/api";
 
-type Section = "services" | "team" | "bookings" | "customers";
+type Section = "services" | "team" | "members" | "bookings" | "customers";
 const SECTIONS: { id: Section; label: string }[] = [
   { id: "services", label: "Serviços e preços" },
   { id: "team", label: "Equipa" },
+  { id: "members", label: "Contas e acessos" },
   { id: "bookings", label: "Marcações" },
   { id: "customers", label: "Clientes" },
 ];
@@ -20,6 +21,9 @@ export function TenantDetailView({ id, onBack }: { id: string; onBack: () => voi
   const [section, setSection] = useState<Section>("services");
   const [logoBusy, setLogoBusy] = useState(false);
   const [logoError, setLogoError] = useState<string | null>(null);
+  const [confirmSlug, setConfirmSlug] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const load = useCallback(() => {
     api<TenantDetail>(`/admin/tenants/${id}`).then(setD).catch((e: Error) => setError(e.message));
@@ -36,6 +40,20 @@ export function TenantDetailView({ id, onBack }: { id: string; onBack: () => voi
       setLogoError((e as Error).message);
     } finally {
       setLogoBusy(false);
+    }
+  }
+
+  async function removeTenant() {
+    if (!d) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await api(`/admin/tenants/${id}`, { method: "DELETE", body: { confirmSlug } });
+      onBack();
+    } catch (e) {
+      setDeleteError((e as Error).message);
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -108,6 +126,14 @@ export function TenantDetailView({ id, onBack }: { id: string; onBack: () => voi
               ))}</tbody></table>
           )
         ) : null}
+        {section === "members" ? (
+          d.members.length === 0 ? <p className="p-5 text-[14px] text-[var(--color-text-secondary)]">Sem contas.</p> : (
+            <table className="w-full min-w-[560px] text-left text-[14px]"><caption className="sr-only">Contas com acesso a esta barbearia</caption><thead className="border-b border-[var(--color-border)]"><tr><th className={th}>Conta</th><th className={th}>Função</th><th className={th}>Estado</th><th className={th}>Último acesso</th></tr></thead>
+              <tbody>{d.members.map((m) => (
+                <tr key={m.id} className="border-b border-[var(--color-border)] last:border-0"><td className="px-4 py-3"><p className="font-semibold">{m.name}</p><p className="text-[12px] text-[var(--color-text-secondary)]">{m.email}</p></td><td className="px-4 py-3">{ROLE_LABEL[m.role] ?? m.role}</td><td className="px-4 py-3"><StatusBadge tone={m.active ? "success" : "error"}>{m.active ? "Ativa" : "Desativada"}</StatusBadge></td><td className="px-4 py-3 tabular-nums text-[var(--color-text-secondary)]">{m.lastLoginAt ? formatDateTime(m.lastLoginAt) : "Nunca entrou"}</td></tr>
+              ))}</tbody></table>
+          )
+        ) : null}
         {section === "bookings" ? (
           d.recentBookings.length === 0 ? <p className="p-5 text-[14px] text-[var(--color-text-secondary)]">Sem marcações.</p> : (
             <table className="w-full min-w-[640px] text-left text-[14px]"><thead className="border-b border-[var(--color-border)]"><tr><th className={th}>Data</th><th className={th}>Cliente</th><th className={th}>Profissional</th><th className={th}>Estado</th><th className={`${th} text-right`}>Valor</th></tr></thead>
@@ -125,6 +151,23 @@ export function TenantDetailView({ id, onBack }: { id: string; onBack: () => voi
           )
         ) : null}
       </div>
+
+      <section aria-labelledby="danger-zone" className="space-y-3 rounded-[20px] border border-[var(--color-error)] p-5">
+        <h2 id="danger-zone" className="text-[15px] font-semibold">Eliminar estabelecimento</h2>
+        {d.status !== "suspended" ? (
+          <p className="text-[14px] text-[var(--color-text-secondary)]">Para eliminar, suspende primeiro o estabelecimento na lista. Assim evitas apagar uma barbearia que está a funcionar.</p>
+        ) : (
+          <>
+            <p className="text-[14px]">Apaga para sempre as marcações, os clientes, as fotografias e os acessos que só pertencem a esta barbearia. Não se desfaz. O subdomínio e a pasta no servidor têm de ser removidos à parte.</p>
+            <label className="block text-[13px] font-semibold">
+              Escreve <span className="font-mono">{d.slug}</span> para confirmar
+              <input value={confirmSlug} onChange={(e) => setConfirmSlug(e.target.value)} autoComplete="off" spellCheck={false} className="mt-1 min-h-[44px] w-full max-w-sm rounded-[12px] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 font-normal" />
+            </label>
+            {deleteError ? <p role="alert" className="text-[14px] text-[var(--color-error)]">{deleteError}</p> : null}
+            <Button variant="danger" size="md" isLoading={deleting} disabled={confirmSlug.trim() !== d.slug} onClick={() => void removeTenant()}>Eliminar para sempre</Button>
+          </>
+        )}
+      </section>
     </div>
   );
 }

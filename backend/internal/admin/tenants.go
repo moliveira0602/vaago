@@ -202,6 +202,15 @@ type detailProfessional struct {
 	IsActive  bool      `json:"isActive"`
 }
 
+type detailMember struct {
+	ID          uuid.UUID  `json:"id"`
+	Email       string     `json:"email"`
+	Name        string     `json:"name"`
+	Role        string     `json:"role"`
+	Active      bool       `json:"active"`
+	LastLoginAt *time.Time `json:"lastLoginAt"`
+}
+
 type detailBooking struct {
 	ReferenceCode    string    `json:"referenceCode"`
 	StartsAt         time.Time `json:"startsAt"`
@@ -243,6 +252,7 @@ func (h *Handler) TenantDetailHandler() http.HandlerFunc {
 			Professionals []detailProfessional `json:"professionals"`
 			Bookings      []detailBooking      `json:"recentBookings"`
 			Customers     []detailCustomer     `json:"customers"`
+			Members       []detailMember       `json:"members"`
 			Totals        struct {
 				Bookings30d  int `json:"bookings30d"`
 				Customers    int `json:"customers"`
@@ -315,6 +325,13 @@ func (h *Handler) TenantDetailHandler() http.HandlerFunc {
 				var b detailBooking
 				err := r.Scan(&b.ReferenceCode, &b.StartsAt, &b.Status, &b.CustomerName, &b.ProfessionalName, &b.TotalPriceCents)
 				out.Bookings = append(out.Bookings, b)
+				return err
+			}) ||
+			!collect(`SELECT u.id, u.email, u.full_name, m.role::text, m.is_active AND u.is_active, u.last_login_at
+				FROM tenant_memberships m JOIN users u ON u.id = m.user_id WHERE m.tenant_id = $1 ORDER BY m.created_at`, func(r pgx.Rows) error {
+				var m detailMember
+				err := r.Scan(&m.ID, &m.Email, &m.Name, &m.Role, &m.Active, &m.LastLoginAt)
+				out.Members = append(out.Members, m)
 				return err
 			}) ||
 			!collect(`SELECT c.full_name, c.phone_e164, count(b.id) FILTER (WHERE b.status = 'completed'),

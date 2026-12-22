@@ -9,6 +9,10 @@ const ACTION_LABEL: Record<string, string> = {
   feature_flag_created: "Funcionalidade criada",
   feature_flag_toggled: "Funcionalidade ligada/desligada",
   password_changed: "Palavra-passe alterada",
+  "admin.user_deactivated": "Acesso desativado",
+  "admin.user_activated": "Acesso reativado",
+  "admin.user_sessions_revoked": "Sessões terminadas",
+  "admin.tenant_deleted": "Estabelecimento eliminado",
 };
 
 export function AuditPanel() {
