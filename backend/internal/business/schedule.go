@@ -225,6 +225,10 @@ func (h *Handler) SaveScheduleHandler() http.HandlerFunc {
 			http.Error(w, `{"error":"erro ao registar alteração"}`, http.StatusInternalServerError)
 			return
 		}
+		if err := h.staff.ScheduleChanged(r.Context(), tx, tenantID, professionalID, &actor.ID, "weekly"); err != nil {
+			http.Error(w, `{"error":"erro ao guardar horário"}`, http.StatusInternalServerError)
+			return
+		}
 		if err := tx.Commit(r.Context()); err != nil {
 			http.Error(w, `{"error":"erro ao guardar horário"}`, http.StatusInternalServerError)
 			return

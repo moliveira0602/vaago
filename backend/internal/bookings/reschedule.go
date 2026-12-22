@@ -12,6 +12,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/vaggo/backend/internal/availability"
 	"github.com/vaggo/backend/internal/security"
+	"github.com/vaggo/backend/internal/staffnotify"
 	"github.com/vaggo/backend/internal/tenants"
 )
 
@@ -211,6 +212,9 @@ func (s *Service) RescheduleByToken(ctx context.Context, tenant *tenants.Tenant,
 				}
 			}
 		}
+	}
+	if err := s.staff.BookingEvent(ctx, tx, tenant.ID, a.ID, newVersion, staffnotify.EventBookingRescheduled); err != nil {
+		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err

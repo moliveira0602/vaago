@@ -75,6 +75,12 @@ func dialPublicPushEndpoint(ctx context.Context, network, address string) (net.C
 	return dialer.DialContext(ctx, network, net.JoinHostPort(addrs[0].IP.String(), port))
 }
 
+// PublicKey devolve a chave pública VAPID (usada pelas apps para subscrever o push).
+func (g *Gateway) PublicKey() string { return g.vapid.PublicKey }
+
+// KeyVersion devolve a versão das chaves VAPID em uso (guardada com cada subscrição).
+func (g *Gateway) KeyVersion() int { return g.vapid.KeyVersion }
+
 func (g *Gateway) IsConfigured() bool {
 	return g.vapid.PublicKey != "" && g.vapid.PrivateKey != "" && g.vapid.Subject != ""
 }

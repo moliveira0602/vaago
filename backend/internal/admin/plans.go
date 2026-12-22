@@ -296,6 +296,10 @@ func (h *Handler) SetTenantSubscriptionHandler() http.HandlerFunc {
 			writeError(w, http.StatusInternalServerError, "erro ao guardar a subscrição")
 			return
 		}
+		if err := h.staff.SubscriptionChanged(r.Context(), tx, tenantID); err != nil {
+			writeError(w, http.StatusInternalServerError, "erro ao guardar a subscrição")
+			return
+		}
 		if err := audit(r.Context(), tx, actor.ID, &tenantID, "subscription.set", "subscription", tenantID.String(), map[string]any{
 			"planKey": req.PlanKey, "status": req.Status, "campaignKey": req.CampaignKey, "extraProfessionals": req.ExtraProfessionals}); err != nil || tx.Commit(r.Context()) != nil {
 			writeError(w, http.StatusInternalServerError, "erro ao guardar a subscrição")

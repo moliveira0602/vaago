@@ -15,6 +15,7 @@ import (
 	"github.com/vaggo/backend/internal/database"
 	"github.com/vaggo/backend/internal/mailer"
 	"github.com/vaggo/backend/internal/push"
+	"github.com/vaggo/backend/internal/staffnotify"
 )
 
 func main() {
@@ -51,11 +52,22 @@ func main() {
 	river.AddWorker(workers, &bookings.BookingConfirmationWorker{Pool: pool, Gateway: gateway, Logger: logger, Mailer: mail, NotifyEmail: cfg.NotifyEmail, BaseDomain: cfg.PlatformBaseDomain})
 	river.AddWorker(workers, &bookings.BookingReminderWorker{Pool: pool, Gateway: gateway, Logger: logger, Mailer: mail, BaseDomain: cfg.PlatformBaseDomain})
 
+	// Avisos à equipa (nova marcação, cancelamento, reagendamento, horários, subscrição) e fim do período experimental.
+	staffNotifier := &staffnotify.Notifier{
+		D:            &staffnotify.Deliverer{Pool: pool, Push: gateway, Mail: mail, Logger: logger},
+		BaseDomain:   cfg.PlatformBaseDomain,
+		SupportEmail: cfg.SupportEmail,
+	}
+	river.AddWorker(workers, &staffnotify.BookingEventWorker{N: staffNotifier})
+	river.AddWorker(workers, &staffnotify.DirectWorker{N: staffNotifier})
+	river.AddWorker(workers, &staffnotify.TrialCheckWorker{N: staffNotifier})
+
 	riverClient, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
 		Queues: map[string]river.QueueConfig{
 			river.QueueDefault: {MaxWorkers: 20},
 		},
-		Workers: workers,
+		Workers:      workers,
+		PeriodicJobs: staffnotify.PeriodicJobs(),
 	})
 	if err != nil {
 		logger.Error("worker: falha ao inicializar cliente River", "error", err)

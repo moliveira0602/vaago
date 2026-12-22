@@ -29,6 +29,7 @@ type Config struct {
 	SMTPPassword         string
 	SMTPFrom             string
 	NotifyEmail          string
+	SupportEmail         string // opcional: endereço de ajuda mostrado nos e-mails à equipa
 }
 
 func Load() Config {
@@ -64,6 +65,7 @@ func Load() Config {
 		SMTPPassword:         getEnv("SMTP_PASSWORD", ""),
 		SMTPFrom:             getEnv("SMTP_FROM", ""),
 		NotifyEmail:          getEnv("NOTIFY_EMAIL", ""),
+		SupportEmail:         getEnv("SUPPORT_EMAIL", ""),
 	}
 }
 

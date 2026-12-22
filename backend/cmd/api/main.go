@@ -30,6 +30,7 @@ import (
 	"github.com/vaggo/backend/internal/push"
 	"github.com/vaggo/backend/internal/recovery"
 	"github.com/vaggo/backend/internal/security"
+	"github.com/vaggo/backend/internal/staffnotify"
 	"github.com/vaggo/backend/internal/tenants"
 )
 
@@ -75,22 +76,23 @@ func main() {
 	}
 	catalogHandler := catalog.NewHandler(pool)
 	availRepo := availability.NewRepository(pool)
-	bookingSvc := bookings.NewService(pool, availRepo, riverClient)
-	sseBroker := business.NewSSEBroker()
-	bookingHandler := bookings.NewHandler(bookingSvc, availRepo, sseBroker)
-	businessHandler := business.NewHandler(pool, sseBroker).WithBookings(bookingSvc).WithPublicPages(publicpage.Config{BaseDomain: cfg.PlatformBaseDomain})
-	adminHandler := admin.NewHandler(pool)
-	var smsSender recovery.Sender = recovery.UnconfiguredSender{}
-	if cfg.AppEnv == "development" {
-		smsSender = recovery.LogSender{Logger: logger}
-	}
-	recoveryHandler := recovery.NewHandler(pool, smsSender, logger)
 	pushGateway := push.NewGateway(pool, push.VAPIDConfig{
 		Subject:    cfg.VAPIDSubject,
 		PublicKey:  cfg.VAPIDPublicKey,
 		PrivateKey: cfg.VAPIDPrivateKey,
 		KeyVersion: cfg.VAPIDKeyVersion,
 	})
+	staffEnqueuer := staffnotify.NewEnqueuer(riverClient)
+	bookingSvc := bookings.NewService(pool, availRepo, riverClient).WithStaffNotifier(staffEnqueuer)
+	sseBroker := business.NewSSEBroker()
+	bookingHandler := bookings.NewHandler(bookingSvc, availRepo, sseBroker)
+	businessHandler := business.NewHandler(pool, sseBroker).WithBookings(bookingSvc).WithPublicPages(publicpage.Config{BaseDomain: cfg.PlatformBaseDomain}).WithStaffNotify(staffEnqueuer, pushGateway)
+	adminHandler := admin.NewHandler(pool).WithStaffNotifier(staffEnqueuer)
+	var smsSender recovery.Sender = recovery.UnconfiguredSender{}
+	if cfg.AppEnv == "development" {
+		smsSender = recovery.LogSender{Logger: logger}
+	}
+	recoveryHandler := recovery.NewHandler(pool, smsSender, logger)
 
 	if cfg.AppEnv == "development" {
 		ensureDevOwner(ctx, pool, logger)
@@ -185,6 +187,11 @@ func main() {
 			r.Get("/business/reports", businessHandler.ReportsHandler())
 			r.Get("/business/reviews", businessHandler.ReviewsHandler())
 			r.Get("/business/branding", businessHandler.GetBrandingHandler())
+			r.Get("/business/notifications", businessHandler.GetNotificationsHandler())
+			r.Put("/business/notifications/prefs", businessHandler.UpdateNotificationPrefsHandler())
+			r.Post("/business/notifications/subscribe", businessHandler.SubscribeNotificationsHandler())
+			r.Delete("/business/notifications/subscribe", businessHandler.UnsubscribeNotificationsHandler())
+			r.Post("/business/notifications/test", businessHandler.TestNotificationHandler())
 			r.Get("/business/onboarding", businessHandler.GetOnboardingHandler())
 			r.Post("/business/onboarding/publish", businessHandler.PublishHandler())
 			r.Post("/business/onboarding/shared", businessHandler.MarkSharedHandler())

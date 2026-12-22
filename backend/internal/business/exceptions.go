@@ -209,6 +209,10 @@ func (h *Handler) saveScheduleException(create bool) http.HandlerFunc {
 			http.Error(w, `{"error":"erro ao registar ausência"}`, http.StatusInternalServerError)
 			return
 		}
+		if err := h.staff.ScheduleChanged(r.Context(), tx, tenantID, professionalID, &actor.ID, "exception"); err != nil {
+			http.Error(w, `{"error":"erro ao guardar ausência"}`, http.StatusInternalServerError)
+			return
+		}
 		if err := tx.Commit(r.Context()); err != nil {
 			http.Error(w, `{"error":"erro ao guardar ausência"}`, http.StatusInternalServerError)
 			return
@@ -251,6 +255,10 @@ func (h *Handler) DeleteScheduleExceptionHandler() http.HandlerFunc {
 		actor, _ := auth.UserFromContext(r.Context())
 		if _, err := tx.Exec(r.Context(), `INSERT INTO audit_logs (tenant_id, actor_user_id, action, resource_type, resource_id) VALUES ($1, $2, 'schedule_exception_deleted', 'schedule_exception', $3)`, tenantID, actor.ID, id.String()); err != nil {
 			http.Error(w, `{"error":"erro ao registar alteração"}`, http.StatusInternalServerError)
+			return
+		}
+		if err := h.staff.ScheduleChanged(r.Context(), tx, tenantID, professionalID, &actor.ID, "exception"); err != nil {
+			http.Error(w, `{"error":"erro ao remover ausência"}`, http.StatusInternalServerError)
 			return
 		}
 		if err := tx.Commit(r.Context()); err != nil {

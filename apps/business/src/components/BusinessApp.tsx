@@ -28,6 +28,7 @@ import {
 } from "@vaggo/ui";
 import { formatCurrency, formatDurationMinutes } from "@vaggo/config";
 import { ShareSection } from "./ShareSection";
+import { NotificationsSection } from "./NotificationsSection";
 import { OnboardingSection, type OnboardingState } from "./OnboardingSection";
 import { SignupForm } from "./SignupForm";
 import type { AuthUser, BookingStatus } from "@vaggo/types";
@@ -568,7 +569,7 @@ export function BusinessApp() {
             storageKey="vaago:install:business"
             title="Instala a Vaago Gestão"
             description="Fica no ecrã principal, como uma app."
-            benefits={["Acesso imediato à agenda", "Abre em ecrã inteiro, sem a barra do navegador", "Ícone no ecrã principal"]}
+            benefits={["Acesso imediato à agenda", "Notificações de novas marcações (ativas-as na aba Mais)", "Abre em ecrã inteiro, sem a barra do navegador", "Ícone no ecrã principal"]}
           />
         ) : null}
         {tab === "home" ? (
@@ -692,6 +693,7 @@ export function BusinessApp() {
                 {approvalError ? <p role="alert" className="text-[13px] text-[var(--color-danger,#b3261e)]">{approvalError}</p> : null}
               </section>
             ) : null}
+            <NotificationsSection />
             {canManageTeam ? <ShareSection /> : null}
             {canManageTeam ? (
               <section aria-label="Logo da barbearia" className="rounded-[20px] bg-[var(--color-surface)] shadow-[var(--shadow-sm)] p-4 space-y-3">

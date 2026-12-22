@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/vaggo/backend/internal/auth"
 	"github.com/vaggo/backend/internal/publicpage"
+	"github.com/vaggo/backend/internal/push"
 	"github.com/vaggo/backend/internal/security"
 )
 
@@ -84,13 +85,18 @@ func TestIntegrationIndividualBarberAccess(t *testing.T) {
 	}
 
 	authSvc := auth.NewService(pool, false)
-	h := NewHandler(pool, NewSSEBroker()).WithPublicPages(publicpage.Config{BaseDomain: "vaago.online"})
+	h := NewHandler(pool, NewSSEBroker()).WithPublicPages(publicpage.Config{BaseDomain: "vaago.online"}).WithStaffNotify(nil, &fakePusher{})
 	router := chi.NewRouter()
 	router.Post("/auth/login", authSvc.LoginHandler())
 	router.Group(func(r chi.Router) {
 		r.Use(authSvc.RequireAuth)
 		r.Get("/auth/me", authSvc.MeHandler())
 		r.Post("/auth/password", authSvc.ChangePasswordHandler())
+		r.Get("/business/notifications", h.GetNotificationsHandler())
+		r.Put("/business/notifications/prefs", h.UpdateNotificationPrefsHandler())
+		r.Post("/business/notifications/subscribe", h.SubscribeNotificationsHandler())
+		r.Delete("/business/notifications/subscribe", h.UnsubscribeNotificationsHandler())
+		r.Post("/business/notifications/test", h.TestNotificationHandler())
 		r.Get("/business/share", h.GetShareHandler())
 		r.Get("/business/share/qr.png", h.GetShareQRHandler())
 		r.Get("/business/dashboard", h.DashboardHandler())
@@ -162,6 +168,88 @@ func TestIntegrationIndividualBarberAccess(t *testing.T) {
 	if res := call(owner, http.MethodGet, "/business/agenda?date="+date, ""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), bookingA.String()) || !strings.Contains(res.Body.String(), bookingB.String()) {
 		t.Fatalf("agenda da gestão: %d %s", res.Code, res.Body.String())
 	}
+	// Notificações da equipa: cada pessoa gere as suas (barbeiro incluído).
+	type notifState struct {
+		PushConfigured bool `json:"pushConfigured"`
+		Devices        int
+		Prefs          struct{ BookingsPush, BookingsEmail, AccountEmail, MarketingEmail bool }
+	}
+	state := func(cookie *http.Cookie) notifState {
+		t.Helper()
+		res := call(cookie, http.MethodGet, "/business/notifications", "")
+		var st notifState
+		if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &st) != nil {
+			t.Fatalf("estado das notificações: %d %s", res.Code, res.Body.String())
+		}
+		return st
+	}
+	if st := state(owner); !st.Prefs.BookingsEmail || !st.Prefs.BookingsPush || !st.Prefs.AccountEmail || st.Prefs.MarketingEmail || !st.PushConfigured {
+		t.Fatalf("valores por defeito do dono: %+v", st)
+	}
+	if st := state(a); st.Prefs.BookingsEmail || !st.Prefs.BookingsPush || st.Prefs.AccountEmail {
+		t.Fatalf("valores por defeito do barbeiro: %+v", st)
+	}
+	endpoint := "https://fcm.googleapis.com/fcm/send/" + unique
+	sub := `{"endpoint":"` + endpoint + `","p256dh":"BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA","auth":"tBHItJI5svbpez7KI4CCXg","platform":"android","isStandalone":true}`
+	for name, bad := range map[string]string{
+		"http":       `{"endpoint":"http://fcm.googleapis.com/x","p256dh":"k","auth":"a"}`,
+		"localhost":  `{"endpoint":"https://localhost/x","p256dh":"k","auth":"a"}`,
+		"ip privado": `{"endpoint":"https://10.0.0.1/x","p256dh":"k","auth":"a"}`,
+		"sem chaves": `{"endpoint":"` + endpoint + `","p256dh":"","auth":""}`,
+	} {
+		if res := call(a, http.MethodPost, "/business/notifications/subscribe", bad); res.Code != http.StatusBadRequest {
+			t.Errorf("subscrição inválida aceite (%s): %d", name, res.Code)
+		}
+	}
+	for i := 0; i < 2; i++ { // registar duas vezes o mesmo dispositivo não duplica
+		if res := call(a, http.MethodPost, "/business/notifications/subscribe", sub); res.Code != http.StatusCreated {
+			t.Fatalf("subscrever: %d %s", res.Code, res.Body.String())
+		}
+	}
+	var deviceRows int
+	_ = pool.QueryRow(ctx, `SELECT count(*) FROM devices WHERE tenant_id = $1 AND user_id = $2`, tenantID, userA).Scan(&deviceRows)
+	if st := state(a); st.Devices != 1 || deviceRows != 1 {
+		t.Fatalf("dispositivos: %d ativos, %d linhas", st.Devices, deviceRows)
+	}
+	if st := state(owner); st.Devices != 0 {
+		t.Fatalf("o dono não vê os dispositivos do barbeiro: %d", st.Devices)
+	}
+	if res := call(a, http.MethodPost, "/business/notifications/test", ""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"sent":1`) {
+		t.Fatalf("push de teste: %d %s", res.Code, res.Body.String())
+	}
+	if res := call(a, http.MethodPost, "/business/notifications/test", ""); res.Code != http.StatusTooManyRequests {
+		t.Fatalf("push de teste repetido: %d", res.Code)
+	}
+	// Preferências: o barbeiro liga o e-mail, mas não consegue ligar os avisos da conta/subscrição.
+	if res := call(a, http.MethodPut, "/business/notifications/prefs", `{"bookingsPush":false,"bookingsEmail":true,"accountEmail":true}`); res.Code != http.StatusOK {
+		t.Fatalf("guardar preferências: %d", res.Code)
+	}
+	if st := state(a); st.Prefs.BookingsPush || !st.Prefs.BookingsEmail || st.Prefs.AccountEmail {
+		t.Fatalf("preferências do barbeiro: %+v", st.Prefs)
+	}
+	if res := call(owner, http.MethodPut, "/business/notifications/prefs", `{"bookingsPush":true,"bookingsEmail":false,"accountEmail":false}`); res.Code != http.StatusOK {
+		t.Fatalf("preferências do dono: %d", res.Code)
+	}
+	if st := state(owner); st.Prefs.BookingsEmail || st.Prefs.AccountEmail || st.Prefs.MarketingEmail {
+		t.Fatalf("preferências do dono: %+v", st.Prefs)
+	}
+	// Só o próprio remove o seu dispositivo.
+	if res := call(owner, http.MethodDelete, "/business/notifications/subscribe", `{"endpoint":"`+endpoint+`"}`); res.Code != http.StatusNoContent {
+		t.Fatalf("remover (alheio): %d", res.Code)
+	}
+	if st := state(a); st.Devices != 1 {
+		t.Fatalf("o dono removeu o dispositivo do barbeiro: %d", st.Devices)
+	}
+	if res := call(a, http.MethodDelete, "/business/notifications/subscribe", `{"endpoint":"`+endpoint+`"}`); res.Code != http.StatusNoContent {
+		t.Fatalf("remover: %d", res.Code)
+	}
+	if st := state(a); st.Devices != 0 {
+		t.Fatalf("dispositivo continua ativo: %d", st.Devices)
+	}
+	if res := call(nil, http.MethodGet, "/business/notifications", ""); res.Code != http.StatusUnauthorized {
+		t.Fatalf("sem sessão: %d", res.Code)
+	}
+
 	// Partilha da página pública: só dono/gerente; o barbeiro não vê o link de gestão.
 	res := call(owner, http.MethodGet, "/business/share", "")
 	var share struct {
@@ -283,4 +371,12 @@ func TestIntegrationIndividualBarberAccess(t *testing.T) {
 		t.Fatalf("palavra-passe antiga ainda funciona: %d", res.Code)
 	}
 	_ = login(newEmail, newPassword)
+}
+
+// fakePusher simula o gateway Web Push nos testes.
+type fakePusher struct{}
+
+func (*fakePusher) IsConfigured() bool { return true }
+func (*fakePusher) SendToSubscription(_ context.Context, _ uuid.UUID, _, _, _ string, _ push.Payload, _ int) (int, error) {
+	return 201, nil
 }

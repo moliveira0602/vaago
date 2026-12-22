@@ -16,6 +16,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/vaggo/backend/internal/availability"
 	"github.com/vaggo/backend/internal/security"
+	"github.com/vaggo/backend/internal/staffnotify"
 	"github.com/vaggo/backend/internal/tenants"
 )
 
@@ -71,6 +72,13 @@ type Service struct {
 	pool        *pgxpool.Pool
 	availRepo   *availability.Repository
 	riverClient *river.Client[pgx.Tx]
+	staff       *staffnotify.Enqueuer // avisos à equipa (nova marcação, cancelamento, reagendamento)
+}
+
+// WithStaffNotifier liga os avisos à equipa (dono, gerente e barbeiro da marcação).
+func (s *Service) WithStaffNotifier(e *staffnotify.Enqueuer) *Service {
+	s.staff = e
+	return s
 }
 
 func lockServices(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, serviceIDs []uuid.UUID) error {
@@ -299,6 +307,11 @@ func (s *Service) CreateBooking(ctx context.Context, tenant *tenants.Tenant, in 
 		}
 	}
 
+	// A equipa é avisada de toda a marcação nova, também das que ficam por aceitar.
+	if err := s.staff.BookingEvent(ctx, tx, tenant.ID, bookingID, 1, staffnotify.EventBookingCreated); err != nil {
+		return nil, err
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
@@ -329,16 +342,16 @@ func (s *Service) CancelByToken(ctx context.Context, tenantID uuid.UUID, refCode
 	var bookingID uuid.UUID
 	var status string
 	var startsAt time.Time
-	var noticeHours int
+	var noticeHours, version int
 	err = tx.QueryRow(ctx, `
-		SELECT b.id, b.status::text, b.starts_at, ts.cancellation_notice_hours
+		SELECT b.id, b.status::text, b.starts_at, ts.cancellation_notice_hours, b.version
 		FROM bookings b
 		JOIN booking_access_tokens bat ON bat.tenant_id = b.tenant_id AND bat.booking_id = b.id
 		JOIN tenant_settings ts ON ts.tenant_id = b.tenant_id
 		WHERE b.tenant_id = $1 AND b.reference_code = $2
 		  AND bat.token_hash = $3 AND bat.revoked_at IS NULL AND bat.expires_at > now()
 		FOR UPDATE OF b
-	`, tenantID, refCode, tokenHash).Scan(&bookingID, &status, &startsAt, &noticeHours)
+	`, tenantID, refCode, tokenHash).Scan(&bookingID, &status, &startsAt, &noticeHours, &version)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrBookingNotFound
@@ -366,6 +379,9 @@ func (s *Service) CancelByToken(ctx context.Context, tenantID uuid.UUID, refCode
 		VALUES ($1, $2, 'booking_cancelled', 'customer', jsonb_build_object('reason', $3::text))
 	`, tenantID, bookingID, reason)
 	if err != nil {
+		return err
+	}
+	if err := s.staff.BookingEvent(ctx, tx, tenantID, bookingID, version+1, staffnotify.EventBookingCancelled); err != nil {
 		return err
 	}
 

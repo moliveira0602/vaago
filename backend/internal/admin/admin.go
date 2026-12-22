@@ -14,10 +14,18 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/vaggo/backend/internal/auth"
+	"github.com/vaggo/backend/internal/staffnotify"
 )
 
 type Handler struct {
-	pool *pgxpool.Pool
+	pool  *pgxpool.Pool
+	staff *staffnotify.Enqueuer // aviso ao dono quando a subscrição muda
+}
+
+// WithStaffNotifier liga os avisos aos donos das barbearias.
+func (h *Handler) WithStaffNotifier(e *staffnotify.Enqueuer) *Handler {
+	h.staff = e
+	return h
 }
 
 func NewHandler(pool *pgxpool.Pool) *Handler {

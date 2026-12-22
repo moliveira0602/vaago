@@ -16,6 +16,7 @@ import (
 	"github.com/vaggo/backend/internal/bookings"
 	"github.com/vaggo/backend/internal/onboarding"
 	"github.com/vaggo/backend/internal/publicpage"
+	"github.com/vaggo/backend/internal/staffnotify"
 )
 
 type SSEBroker struct {
@@ -64,6 +65,14 @@ type Handler struct {
 	bookings    *bookings.Service // aceitação de marcações (envia email + push ao cliente)
 	publicPages publicpage.Config // endereços públicos (página, marcação, QR)
 	checker     *onboarding.Checker
+	staff       *staffnotify.Enqueuer // avisos à equipa em alterações de horário
+	pusher      staffnotify.Pusher    // push de teste e estado da configuração
+}
+
+// WithStaffNotify liga as notificações à equipa (fila de avisos e envio de push).
+func (h *Handler) WithStaffNotify(e *staffnotify.Enqueuer, p staffnotify.Pusher) *Handler {
+	h.staff, h.pusher = e, p
+	return h
 }
 
 // WithPublicPages define os endereços públicos usados na partilha da página da barbearia.

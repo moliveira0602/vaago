@@ -11,8 +11,13 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/vaggo/backend/internal/availability"
+	"github.com/vaggo/backend/internal/database"
+	"github.com/vaggo/backend/internal/staffnotify"
 	"github.com/vaggo/backend/internal/tenants"
 )
 
@@ -394,3 +399,78 @@ func TestIntegrationBookingApprovalFlow(t *testing.T) {
 		t.Fatalf("aceitar duas vezes: esperado ErrInvalidTransition, obtido %v", err)
 	}
 }
+
+// Criar, cancelar e reagendar enfileiram o aviso à equipa na mesma transação da marcação,
+// com a versão certa (o worker descarta avisos de estados ultrapassados).
+func TestIntegrationStaffNotificationHooks(t *testing.T) {
+	pool := integrationPool(t)
+	f := newBookingFixture(t, pool)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := database.MigrateRiver(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{}) // só insere; nada é processado
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(pool, availability.NewRepository(pool), nil).WithStaffNotifier(staffnotify.NewEnqueuer(client))
+
+	jobs := func(bookingID uuid.UUID) map[string]int {
+		t.Helper()
+		rows, err := pool.Query(ctx, `SELECT args->>'event', (args->>'booking_version')::int FROM river_job
+			WHERE kind = 'staff_booking_event' AND args->>'booking_id' = $1`, bookingID.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		got := map[string]int{}
+		for rows.Next() {
+			var ev string
+			var ver int
+			if err := rows.Scan(&ev, &ver); err != nil {
+				t.Fatal(err)
+			}
+			got[ev] = ver
+		}
+		return got
+	}
+
+	b, err := svc.CreateBooking(ctx, &f.tenant, f.input("+351900000088"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := jobs(b.ID); len(got) != 1 || got[staffnotify.EventBookingCreated] != 1 {
+		t.Fatalf("após criar: %v", got)
+	}
+	d, err := svc.RescheduleByToken(ctx, &f.tenant, b.ReferenceCode, RescheduleInput{Token: b.AccessToken, StartsAt: f.start.Add(4 * time.Hour), ExpectedVersion: 1})
+	if err != nil {
+		t.Fatalf("reagendar: %v", err)
+	}
+	if got := jobs(b.ID); got[staffnotify.EventBookingRescheduled] != d.Version || len(got) != 2 {
+		t.Fatalf("após reagendar (versão %d): %v", d.Version, got)
+	}
+	if err := svc.CancelByToken(ctx, f.tenant.ID, b.ReferenceCode, b.AccessToken, "teste"); err != nil {
+		t.Fatal(err)
+	}
+	if got := jobs(b.ID); got[staffnotify.EventBookingCancelled] != d.Version+1 || len(got) != 3 {
+		t.Fatalf("após cancelar: %v", got)
+	}
+
+	// Uma marcação que falha (horário ocupado) não deixa aviso órfão: a transação inteira desfaz-se.
+	f2 := newBookingFixture(t, pool)
+	first, err := svc.CreateBooking(ctx, &f2.tenant, f2.input("+351900000089"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CreateBooking(ctx, &f2.tenant, f2.input("+351900000090")); err == nil {
+		t.Fatal("o mesmo horário foi aceite duas vezes")
+	}
+	var total int
+	_ = pool.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = 'staff_booking_event' AND args->>'tenant_id' = $1`, f2.tenant.ID.String()).Scan(&total)
+	if total != 1 {
+		t.Fatalf("avisos do tenant com 1 marcação: %d (marcação %s)", total, first.ID)
+	}
+}
+
+var _ = pgx.ErrNoRows
