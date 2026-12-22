@@ -39,7 +39,11 @@ import { AgendaRange } from "./AgendaRange";
 import { rangeFor, type AgendaView } from "./agendaDates";
 import { CustomersPanel } from "./CustomersPanel";
 import { ReportsPanel } from "./ReportsPanel";
-import { QUICK_ACTION, STATUS_LABELS, STATUS_TONE, formatTime, type AgendaBooking, type CustomerRow } from "./domain";
+import { QUICK_ACTION, STATUS_LABELS, STATUS_TONE, formatDayTime, formatTime, type AgendaBooking, type CustomerRow } from "./domain";
+import { NewBookingBanner, PendingBookings } from "./PendingBookings";
+import { PushNudge } from "./PushNudge";
+import { ShopStatusSection } from "./ShopStatusSection";
+import { usePendingBookings } from "./usePendingBookings";
 
 type Tab = "home" | "agenda" | "customers" | "services" | "team" | "hours" | "reports" | "more";
 
@@ -132,6 +136,8 @@ export function BusinessApp() {
   const role = user?.memberships[0]?.role;
   const isBarber = role === "barber";
   const canManageTeam = role === "owner" || role === "manager";
+  const pending = usePendingBookings(Boolean(user));
+  const pendingReload = pending.reload;
   const [onboarding, setOnboarding] = useState<OnboardingState>("loading");
   const [signupEnabled, setSignupEnabled] = useState(false);
   const [showSignup, setShowSignup] = useState(false);
@@ -287,6 +293,7 @@ export function BusinessApp() {
     const refresh = () => {
       loadDashboard().catch(() => undefined);
       loadAgenda().catch(() => undefined);
+      pendingReload().catch(() => undefined);
     };
     const refreshIfVisible = () => {
       if (document.visibilityState === "visible") refresh();
@@ -307,7 +314,7 @@ export function BusinessApp() {
       window.removeEventListener("pageshow", refreshIfVisible);
       es?.close();
     };
-  }, [user, isBarber, loadDashboard, loadAgenda]);
+  }, [user, isBarber, loadDashboard, loadAgenda, pendingReload]);
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -362,7 +369,7 @@ export function BusinessApp() {
       });
       if (res.ok) {
         setSelectedBooking(null);
-        await Promise.all([loadDashboard(), loadAgenda()]);
+        await Promise.all([loadDashboard(), loadAgenda(), pendingReload()]);
       } else {
         setActionError("Não foi possível atualizar a marcação. Atualize a agenda e tente novamente.");
       }
@@ -382,7 +389,7 @@ export function BusinessApp() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status }),
       });
-      if (res.ok) await Promise.all([loadDashboard(), loadAgenda()]);
+      if (res.ok) await Promise.all([loadDashboard(), loadAgenda(), pendingReload()]);
       else setNotice("Não foi possível atualizar a marcação. Atualize a agenda e tente novamente.");
     } catch {
       setNotice("Erro de ligação ao servidor.");
@@ -577,9 +584,32 @@ export function BusinessApp() {
         </div>
       </header>
 
+      {pending.alert ? (
+        <NewBookingBanner
+          count={pending.alert.count}
+          customerName={pending.alert.latest.customerName}
+          when={formatDayTime(pending.alert.latest.startsAt, dashboard?.timezone ?? "Europe/Lisbon")}
+          onView={() => { pending.dismissAlert(); setTab("agenda"); }}
+          onDismiss={pending.dismissAlert}
+        />
+      ) : null}
+
       <main className="px-5 pt-5">
       <TabTransition tabKey={tab} order={["home","agenda","customers","services","more","team","hours","reports"].indexOf(tab)} className="space-y-5">
         {notice ? <p role="status" className="rounded-[12px] bg-[var(--color-surface)] p-3 text-[13px] text-[var(--color-success)]">{notice}</p> : null}
+        {tab === "home" || tab === "agenda" ? (
+          <PendingBookings
+          items={pending.items}
+          count={pending.count}
+          timezone={dashboard?.timezone ?? "Europe/Lisbon"}
+          canDecide={canManageTeam}
+          busyId={quickBusyId}
+          onAccept={(id) => void quickAdvance(id, "confirmed")}
+          onDecline={(id) => void quickAdvance(id, "cancelled")}
+          onOpen={(item) => { setActionError(null); setSelectedBooking(item); }}
+        />
+        ) : null}
+        {tab === "home" ? <PushNudge onOpen={() => setTab("more")} /> : null}
         {tab === "home" && canManageTeam ? (
           <OnboardingSection refreshKey={tab} onNavigate={setTab} onState={setOnboarding} />
         ) : null}
@@ -742,6 +772,7 @@ export function BusinessApp() {
                 {approvalError ? <p role="alert" className="text-[13px] text-[var(--color-danger,#b3261e)]">{approvalError}</p> : null}
               </section>
             ) : null}
+            {canManageTeam ? <ShopStatusSection /> : null}
             <NotificationsSection />
             {canManageTeam ? <ShareSection /> : null}
             {canManageTeam ? (
@@ -818,7 +849,7 @@ export function BusinessApp() {
       <BottomNav
         items={[
           { id: "home", label: "Início", icon: <Home className="h-5 w-5" />, active: tab === "home", onClick: () => setTab("home") },
-          { id: "agenda", label: "Agenda", icon: <Calendar className="h-5 w-5" />, active: tab === "agenda", onClick: () => setTab("agenda") },
+          { id: "agenda", label: "Agenda", icon: <Calendar className="h-5 w-5" />, active: tab === "agenda", badge: pending.count, onClick: () => setTab("agenda") },
           ...(!isBarber ? [
             { id: "customers", label: "Clientes", icon: <Users className="h-5 w-5" />, active: tab === "customers", onClick: () => setTab("customers") },
           ] : []),

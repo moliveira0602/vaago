@@ -51,7 +51,7 @@ func (w *BookingConfirmationWorker) Work(ctx context.Context, job *river.Job[Boo
 		eventType = "booking_confirmed"
 	}
 	var emailErr error
-	if eventType == "booking_confirmed" {
+	if eventType == "booking_confirmed" || isShopCancellation(eventType) {
 		emailErr = sendBookingEmails(ctx, w.Pool, w.Mailer, w.NotifyEmail, w.BaseDomain, w.Logger,
 			job.Args.TenantID, job.Args.BookingID, job.Args.BookingVersion, eventType)
 	}
@@ -114,7 +114,11 @@ func dispatchBookingPush(
 	}
 
 	// Validar estado atual e versão (evitar lembretes obsoletos após cancelamento/reagendamento)
-	if currentVersion != expectedVersion || (status != "confirmed" && status != "checked_in") {
+	wantStatus := status == "confirmed" || status == "checked_in"
+	if isShopCancellation(eventType) {
+		wantStatus = status == "cancelled"
+	}
+	if currentVersion != expectedVersion || !wantStatus {
 		logger.Info("job de notificação ignorado (estado/versão obsoletos)",
 			"booking_id", bookingID, "status", status, "expected_v", expectedVersion, "current_v", currentVersion)
 		return nil
@@ -139,6 +143,12 @@ func dispatchBookingPush(
 
 	var title, body string
 	switch eventType {
+	case EventDeclined:
+		title = "Não foi possível confirmar a tua marcação"
+		body = fmt.Sprintf("%s não conseguiu aceitar o pedido para as %s. Escolhe outro horário.", tenantName, hora)
+	case EventCancelledByShop:
+		title = "A tua marcação foi cancelada"
+		body = fmt.Sprintf("%s cancelou a marcação das %s. Pedimos desculpa; podes marcar outra vez.", tenantName, hora)
 	case "booking_rescheduled":
 		title = "Marcação reagendada!"
 		body = fmt.Sprintf("O teu novo horário é às %s com %s (%s).", hora, profName, tenantName)

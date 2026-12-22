@@ -8,6 +8,8 @@ export interface BottomNavItem {
   label: string;
   icon: ReactNode;
   active?: boolean;
+  /** Contador (ex.: marcações por confirmar). 0 ou ausente não mostra nada. */
+  badge?: number;
   onClick?: () => void;
   href?: string;
 }
@@ -40,8 +42,18 @@ export function BottomNav({ items }: BottomNavProps) {
                   transition={{ type: "spring", stiffness: 420, damping: 36 }}
                 />
               ) : null}
-              <span className="relative flex h-5 w-5 items-center justify-center">{item.icon}</span>
-              {item.active ? <span className="relative">{item.label}</span> : <span className="sr-only">{item.label}</span>}
+              <span className="relative flex h-5 w-5 items-center justify-center">
+                {item.icon}
+                {item.badge && item.badge > 0 ? (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -right-2 -top-2 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[var(--color-danger,#b3261e)] px-1 text-[11px] font-bold leading-none text-white ring-2 ring-[var(--color-ink)]"
+                  >
+                    {item.badge > 9 ? "9+" : item.badge}
+                  </span>
+                ) : null}
+              </span>
+              {item.active ? <span className="relative">{item.label}</span> : <span className="sr-only">{item.label}{item.badge && item.badge > 0 ? `, ${item.badge} por confirmar` : ""}</span>}
             </>
           );
 

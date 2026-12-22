@@ -87,6 +87,9 @@ type view struct {
 	OnPrimary    string
 	Initial      string
 	Subtitle     string
+	StatusClosed bool
+	StatusText   string // "Aberta" / "Fechada" (vazio = sem aviso)
+	StatusNote   string
 	Services     []serviceRow
 	Hours        []hourRow
 	HasHours     bool
@@ -214,6 +217,12 @@ func buildView(p *Page, cfg Config) view {
 				Date: fmt.Sprintf("%s de %d", ptMonths[r.CreatedAt.Month()], r.CreatedAt.Year()),
 			})
 		}
+	}
+	switch p.StatusMode {
+	case "open":
+		v.StatusText, v.StatusNote = "Aberta", p.StatusMessage
+	case "closed":
+		v.StatusText, v.StatusNote, v.StatusClosed = "Fechada", p.StatusMessage, true
 	}
 	v.JSONLD = template.JS(jsonLD(p, v, cfg))
 	v.ScriptSource = template.JS(copyScript)

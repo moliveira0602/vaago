@@ -61,6 +61,7 @@ import { downloadBookingIcs } from "../lib/ics";
 import { SmartInstallAssistant } from "./SmartInstallAssistant";
 import { ShowcaseHome } from "./ShowcaseHome";
 import { DesktopShell } from "./DesktopShell";
+import { ShopStatusBanner } from "./ShopStatusBanner";
 import motionStyles from "./BookingFlow.module.css";
 
 type Step = 1 | 2 | 3 | 4 | 5 | 6;
@@ -432,7 +433,12 @@ export function BookingFlow() {
     }
   }
 
-  const inShell = (screen: ReactNode) => <DesktopShell tenant={tenant} step={step}>{screen}</DesktopShell>;
+  const inShell = (screen: ReactNode) => (
+    <DesktopShell tenant={tenant} step={step}>
+      {step !== 6 ? <ShopStatusBanner status={tenant?.shopStatus} /> : null}
+      {screen}
+    </DesktopShell>
+  );
 
   if (loadingInitial) {
     return inShell(

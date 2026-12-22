@@ -194,6 +194,60 @@ func customerEmailKind(b EmailBooking, loc *time.Location, kind string) (subject
 	return subject, text, htmlBody
 }
 
+// Eventos em que a barbearia cancela ou recusa uma marcação e o cliente tem de ser avisado.
+const (
+	EventDeclined        = "booking_declined"          // pendente que a barbearia não pôde aceitar
+	EventCancelledByShop = "booking_cancelled_by_shop" // confirmada que a barbearia cancelou
+)
+
+func isShopCancellation(eventType string) bool {
+	return eventType == EventDeclined || eventType == EventCancelledByShop
+}
+
+// CancellationEmail avisa o cliente de que a barbearia não pôde manter a marcação.
+// Sem a hora da marcação nem calendário: o que importa é poder marcar outra vez.
+func CancellationEmail(b EmailBooking, loc *time.Location, declined bool) (subject, text, htmlBody string) {
+	name := firstName(b.Customer)
+	headline := "A tua marcação foi cancelada, " + name + "."
+	lead := "A " + b.Tenant + " teve de cancelar a marcação de " + b.whenLong(loc) + ". Pedimos desculpa pelo incómodo."
+	subject = "Marcação cancelada: " + b.Tenant
+	if declined {
+		headline = "Não foi possível confirmar, " + name + "."
+		lead = "A " + b.Tenant + " não conseguiu aceitar o teu pedido para " + b.whenLong(loc) + ". Podes escolher outro horário."
+		subject = "Não foi possível confirmar a tua marcação: " + b.Tenant
+	}
+	var tx strings.Builder
+	fmt.Fprintf(&tx, "Olá %s,\n\n%s\n\nCódigo da marcação: %s\n", name, lead, b.Ref)
+	if b.SiteURL != "" {
+		fmt.Fprintf(&tx, "\nMarcar outra vez: %s\n", b.SiteURL)
+	}
+	if b.TenantPhone != "" {
+		fmt.Fprintf(&tx, "Falar com a barbearia: %s\n", b.TenantPhone)
+	}
+	tx.WriteString("\n" + b.Tenant + "\n\nMarcado com Vaago.\n")
+	text = tx.String()
+
+	button := ""
+	if b.SiteURL != "" {
+		button = `<a href="` + esc(b.SiteURL) + `" style="display:inline-block;background:#142C24;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:13px 20px;border-radius:999px">Marcar outra vez</a>`
+	}
+	contact := ""
+	if b.TenantPhone != "" {
+		contact = `<p style="margin:14px 0 0;font-size:14px;color:#3f5248">Precisas de falar connosco? ` + esc(b.TenantPhone) + `</p>`
+	}
+	htmlBody = `<!doctype html><html lang="pt-PT"><body style="margin:0;background:#F7F7F2;font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px">
+<table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border-radius:22px;overflow:hidden">
+<tr><td style="background:` + validColor(b.Color) + `;padding:26px 30px;color:#ffffff;font-size:20px;font-weight:800">` + esc(b.Tenant) + `</td></tr>
+<tr><td style="padding:30px 30px 10px"><h1 style="margin:0 0 10px;font-size:26px;line-height:1.2;letter-spacing:-0.02em;color:#142C24">` + esc(headline) + `</h1>
+<p style="margin:0;font-size:16px;line-height:1.5;color:#3f5248">` + esc(lead) + `</p></td></tr>
+<tr><td style="padding:14px 30px 8px"><div style="display:inline-block;border:1.5px dashed #b9c8bf;border-radius:12px;padding:10px 16px"><span style="font-size:12px;color:#7a8b82">Código da marcação</span><br><span style="font-size:18px;font-weight:800;letter-spacing:.04em;color:#142C24">` + esc(b.Ref) + `</span></div></td></tr>
+<tr><td style="padding:18px 30px 26px">` + button + contact + `</td></tr>
+<tr><td style="padding:18px 30px;background:#F7F7F2;font-size:12px;color:#7a8b82">Marcado com <b style="color:#142C24">vaago</b> · mensagem automática</td></tr>
+</table></td></tr></table></body></html>`
+	return subject, text, htmlBody
+}
+
 // InternalEmail é a cópia enviada à Vaago a cada nova marcação.
 func InternalEmail(b EmailBooking, loc *time.Location) (subject, text, htmlBody string) {
 	contact := b.Phone
@@ -256,7 +310,14 @@ func sendBookingEmails(ctx context.Context, pool *pgxpool.Pool, m *mailer.Mailer
 		logger.Warn("email: marcação não encontrada", "booking_id", bookingID, "error", err)
 		return nil
 	}
-	if version != expectedVersion || (status != "confirmed" && status != "checked_in") {
+	if version != expectedVersion {
+		return nil
+	}
+	if isShopCancellation(eventType) {
+		if status != "cancelled" {
+			return nil
+		}
+	} else if status != "confirmed" && status != "checked_in" {
 		return nil
 	}
 	if email != nil {
@@ -311,6 +372,12 @@ func sendBookingEmails(ctx context.Context, pool *pgxpool.Pool, m *mailer.Mailer
 			return // já enviado (ou em curso)
 		}
 		if err := m.Send(ctx, msg); err != nil {
+			if mailer.IsRecipientRejected(err) {
+				// Endereço recusado de forma definitiva: não é um erro do job, por isso não volta a ser tentado.
+				_, _ = pool.Exec(ctx, `UPDATE notification_events SET status = 'expired', updated_at = now() WHERE id = $1`, id)
+				logger.Warn("email: destinatário recusado, sem nova tentativa", "kind", kind, "booking_id", bookingID, "error", err)
+				return
+			}
 			_, _ = pool.Exec(ctx, `UPDATE notification_events SET status = 'failed', updated_at = now() WHERE id = $1`, id)
 			logger.Warn("email: falha no envio", "kind", kind, "booking_id", bookingID, "error", err)
 			errs = append(errs, err)
@@ -322,6 +389,14 @@ func sendBookingEmails(ctx context.Context, pool *pgxpool.Pool, m *mailer.Mailer
 	}
 
 	isReminder := strings.HasPrefix(eventType, "reminder_")
+	if isShopCancellation(eventType) {
+		// Só o cliente é avisado; não há cópia interna.
+		if b.Email != "" {
+			s, t, h := CancellationEmail(b, loc, eventType == EventDeclined)
+			send("customer", mailer.Message{To: b.Email, Subject: s, Text: t, HTML: h, ReplyTo: b.TenantEmail})
+		}
+		return errors.Join(errs...)
+	}
 	if b.Email != "" {
 		var s, t, h string
 		if isReminder {

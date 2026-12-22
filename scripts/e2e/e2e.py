@@ -38,7 +38,15 @@ def sql(query):
 
 def reset(approval=False):
     sql("DELETE FROM bookings; DELETE FROM customers;")
-    sql(f"UPDATE tenant_settings SET require_booking_approval = {'true' if approval else 'false'} WHERE tenant_id = (SELECT id FROM tenants WHERE slug = 'e2e-barber')")
+    sql(f"UPDATE tenant_settings SET require_booking_approval = {'true' if approval else 'false'}, shop_status = NULL, shop_status_message = '', shop_status_until = NULL WHERE tenant_id = (SELECT id FROM tenants WHERE slug = 'e2e-barber')")
+
+
+def login_owner(page):
+    page.goto(BUSINESS + "/", wait_until="networkidle")
+    page.locator("input[type=email]").fill(OWNER[0])
+    page.locator("input[type=password]").fill(OWNER[1])
+    page.get_by_role("button", name="Entrar").click()
+    page.wait_for_selector("text=Resumo de hoje", timeout=15000)
 
 
 def day(offset):
@@ -309,8 +317,93 @@ def t_limite_de_pedidos_por_ip(ctx):
         "customerName": "Outro", "customerPhone": "+351911000990"}, ip=next_ip())[0] == 201, "outro IP devia poder marcar")
 
 
+def t_alerta_de_nova_marcacao_e_pendentes_de_qualquer_dia(ctx):
+    """A barbearia é avisada dentro da app sem ter de procurar no calendário: banner, contador e lista de pendentes."""
+    reset(approval=True)
+    owner = ctx().new_page()
+    login_owner(owner)
+    check(owner.get_by_role("button", name=re.compile("Agenda")).last.inner_text().strip() in ("", "Agenda"), "sem pendentes não devia haver contador")
+    check(owner.locator("text=por confirmar").count() == 0, "sem pendentes a lista não devia aparecer")
+
+    # Um cliente marca para daqui a 10 dias, muito longe do dia que a agenda mostra.
+    customer = ctx().new_page()
+    r = book(customer, 10, "11:00", name="Ana Distante", phone="+351911000801")
+    check(r["ok"] and "Pedido enviado" in r["text"], f"marcação do cliente: {r['text'][:160]}")
+
+    # 1) Banner de nova marcação (chega por SSE, não por recarregar) com o nome do cliente.
+    owner.wait_for_selector("[role=alert]:has-text('Nova marcação')", timeout=20000)
+    banner = owner.locator("[role=alert]:has-text('Nova marcação')").inner_text()
+    check("Ana Distante" in banner, f"o banner devia dizer quem marcou: {banner!r}")
+    # 2) Cartão com a marcação pendente de outro dia, logo no Início.
+    owner.wait_for_selector("section[aria-label='Marcações por confirmar']", timeout=10000)
+    card = owner.locator("section[aria-label='Marcações por confirmar']")
+    check("1 marcação por confirmar" in card.inner_text() and "Ana Distante" in card.inner_text(), "o cartão devia listar a marcação pendente")
+    # 3) Contador no menu e no título da página.
+    check("1 por confirmar" in owner.locator("nav[aria-label='Navegação principal']").inner_text() or owner.locator("nav[aria-label='Navegação principal'] span[aria-hidden=true]").filter(has_text="1").count() >= 1, "falta o contador no menu")
+    check(owner.title().startswith("(1)"), f"o título devia ter o contador: {owner.title()!r}")
+
+    # 4) Confirmar a partir do cartão: tudo desaparece e o cliente é avisado (jobs enfileirados).
+    jobs_before = int(sql("SELECT count(*) FROM river_job"))
+    card.get_by_role("button", name="Confirmar", exact=True).click()
+    owner.wait_for_selector("section[aria-label='Marcações por confirmar']", state="detached", timeout=10000)
+    check(count("status = 'confirmed'") == 1, "a marcação devia ficar confirmada")
+    check(int(sql("SELECT count(*) FROM river_job")) > jobs_before, "confirmar devia enfileirar o aviso ao cliente")
+    check(not owner.title().startswith("(1)"), "o contador do título devia desaparecer")
+
+
+def t_recusar_avisa_o_cliente_com_dois_toques(ctx):
+    reset(approval=True)
+    customer = ctx().new_page()
+    r = book(customer, 11, "10:00", name="Bruno Recusado", phone="+351911000802")
+    check(r["ok"], "marcação do cliente falhou")
+    owner = ctx().new_page()
+    login_owner(owner)
+    card = owner.locator("section[aria-label='Marcações por confirmar']")
+    card.wait_for(timeout=10000)
+    # Um toque só pede confirmação: nada muda.
+    card.get_by_role("button", name="Recusar", exact=True).click()
+    owner.wait_for_timeout(500)
+    check(count("status = 'pending'") == 1, "um toque não devia recusar")
+    card.get_by_role("button", name="Toca para recusar").click()
+    owner.wait_for_selector("section[aria-label='Marcações por confirmar']", state="detached", timeout=10000)
+    check(count("status = 'cancelled'") == 1, "a marcação devia ficar cancelada")
+    ev = sql("SELECT args->>'event_type' FROM river_job WHERE kind = 'booking_confirmation' ORDER BY id DESC LIMIT 1")
+    check(ev == "booking_declined", f"o cliente devia ser avisado da recusa: {ev!r}")
+    # O horário recusado volta a estar disponível.
+    check(book(ctx().new_page(), 11, "10:00", name="Carla Depois", phone="+351911000803")["ok"], "o horário recusado devia voltar a estar livre")
+
+
+def t_aviso_aberta_fechada_chega_ao_cliente(ctx):
+    reset()
+    owner = ctx().new_page()
+    login_owner(owner)
+    owner.get_by_role("button", name="Mais").last.click()
+    sec = owner.locator("section[aria-label='Aviso aos clientes']")
+    sec.wait_for(timeout=10000)
+    sec.get_by_role("button", name="Fechada", exact=True).click()
+    sec.locator("#shop-status-msg").fill("Voltamos amanhã às 9h")
+    sec.get_by_role("button", name="Publicar aviso").click()
+    owner.wait_for_selector("text=Aviso publicado", timeout=10000)
+
+    customer = ctx().new_page()
+    customer.goto(CUSTOMER + "/", wait_until="networkidle")
+    customer.wait_for_selector("[role=status]:has-text('Fechada')", timeout=10000)
+    txt = customer.locator("[role=status]:has-text('Fechada')").inner_text()
+    check("Voltamos amanhã às 9h" in txt, f"a mensagem devia aparecer ao cliente: {txt!r}")
+    # É só informação: o cliente continua a poder marcar.
+    check(book(customer, 12, "09:30", name="Dina Informada", phone="+351911000804")["ok"], "o aviso não devia bloquear marcações")
+
+    # Remover o aviso tira o banner.
+    sec.get_by_role("button", name="Sem aviso", exact=True).click()
+    sec.get_by_role("button", name="Remover aviso").click()
+    owner.wait_for_selector("text=Aviso removido", timeout=10000)
+    customer.goto(CUSTOMER + "/", wait_until="networkidle")
+    check(customer.locator("[role=status]:has-text('Fechada')").count() == 0, "sem aviso o banner devia desaparecer")
+
+
 TESTS = [t_cliente_marca_e_a_gestao_ve, t_horario_ocupado_nao_deixa_marcar_duas_vezes, t_marcacoes_simultaneas_so_uma_ganha, t_limite_de_pedidos_por_ip,
-         t_aprovacao_da_barbearia, t_cliente_cancela_e_o_horario_volta, t_cliente_reagenda,
+         t_aprovacao_da_barbearia, t_alerta_de_nova_marcacao_e_pendentes_de_qualquer_dia, t_recusar_avisa_o_cliente_com_dois_toques,
+         t_aviso_aberta_fechada_chega_ao_cliente, t_cliente_cancela_e_o_horario_volta, t_cliente_reagenda,
          t_sse_dura_mais_de_30s_e_entrega_eventos, t_encerrar_a_api_com_streams_abertos_e_rapido]
 
 

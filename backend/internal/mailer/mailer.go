@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/mail"
 	"net/smtp"
+	"net/textproto"
 	"strings"
 	"time"
 )
@@ -108,16 +109,43 @@ func (m *Mailer) BuildMessage(msg Message) ([]byte, error) {
 	return []byte(b.String()), nil
 }
 
+// RecipientError indica que o servidor recusou o destinatário de forma definitiva (ex.: 550, caixa ou domínio
+// inexistente) ou que o endereço é inválido. Repetir o envio nunca resolve, por isso quem chama não deve tentar de novo.
+type RecipientError struct{ Err error }
+
+func (e *RecipientError) Error() string { return "destinatário recusado: " + e.Err.Error() }
+func (e *RecipientError) Unwrap() error { return e.Err }
+
+// IsRecipientRejected diz se o erro é uma recusa definitiva do destinatário.
+func IsRecipientRejected(err error) bool {
+	var re *RecipientError
+	return errors.As(err, &re)
+}
+
+// permanentRecipientCode: recusas 5xx do RCPT TO que dizem respeito ao destinatário.
+// 550/551/553 (caixa inexistente, não local, nome inválido) e 501/510/511 (sintaxe/endereço inválido).
+func permanentRecipientCode(code int) bool {
+	switch code {
+	case 501, 510, 511, 550, 551, 553:
+		return true
+	}
+	return false
+}
+
 // Send envia a mensagem a um destinatário.
 func (m *Mailer) Send(ctx context.Context, msgIn Message) error {
 	if !m.Enabled() {
 		return errors.New("SMTP não configurado")
 	}
+	// Um endereço inválido nunca passa a ser válido: é uma recusa definitiva, e não um erro a repetir.
+	rcpt, perr := mail.ParseAddress(strings.TrimSpace(msgIn.To))
+	if perr != nil || rcpt == nil {
+		return &RecipientError{Err: fmt.Errorf("endereço inválido: %q", msgIn.To)}
+	}
 	msg, err := m.BuildMessage(msgIn)
 	if err != nil {
 		return err
 	}
-	rcpt, _ := mail.ParseAddress(strings.TrimSpace(msgIn.To))
 
 	d := &net.Dialer{Timeout: 15 * time.Second}
 	addr := net.JoinHostPort(m.cfg.Host, fmt.Sprint(m.cfg.Port))
@@ -152,6 +180,10 @@ func (m *Mailer) Send(ctx context.Context, msgIn Message) error {
 		return err
 	}
 	if err := c.Rcpt(rcpt.Address); err != nil {
+		var te *textproto.Error
+		if errors.As(err, &te) && permanentRecipientCode(te.Code) {
+			return &RecipientError{Err: err}
+		}
 		return err
 	}
 	w, err := c.Data()

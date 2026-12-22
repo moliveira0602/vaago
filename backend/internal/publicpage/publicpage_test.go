@@ -178,3 +178,36 @@ func TestQRPNG(t *testing.T) {
 		t.Fatalf("QR inválido: %v", err)
 	}
 }
+
+// O aviso Aberta/Fechada aparece na página só quando existe, com a mensagem escapada, e nunca altera o JSON-LD
+// (não é o horário oficial do negócio: é um aviso temporário).
+func TestRenderShopStatusBanner(t *testing.T) {
+	none, _ := Render(samplePage(), testCfg)
+	if strings.Contains(string(none), `class="status`) {
+		t.Fatal("sem aviso configurado não deve aparecer nenhum banner")
+	}
+	p := samplePage()
+	p.StatusMode, p.StatusMessage = "closed", `Fechado hoje <script>alert(1)</script> & volto amanhã`
+	closed, err := Render(p, testCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := string(closed)
+	if !strings.Contains(h, `class="status closed"`) || !strings.Contains(h, "<b>Fechada</b>") || !strings.Contains(h, `role="status"`) {
+		t.Fatal("banner Fechada em falta")
+	}
+	if strings.Contains(h, "<script>alert(1)</script>") || !strings.Contains(h, "&lt;script&gt;alert(1)") {
+		t.Fatal("a mensagem tem de ser escapada")
+	}
+	if strings.Count(h, "<script") != 2 { // JSON-LD + script de copiar o link
+		t.Fatalf("o aviso não pode acrescentar scripts: %d", strings.Count(h, "<script"))
+	}
+	p.StatusMode, p.StatusMessage = "open", ""
+	open, _ := Render(p, testCfg)
+	if !strings.Contains(string(open), "<b>Aberta</b>") || strings.Contains(string(open), `class="status closed"`) {
+		t.Fatal("banner Aberta em falta ou marcado como fechado")
+	}
+	if strings.Contains(string(closed), "Voltamos") || !strings.Contains(string(closed), `"@type":"HairSalon"`) {
+		t.Fatal("JSON-LD inesperado")
+	}
+}

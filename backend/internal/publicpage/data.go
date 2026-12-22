@@ -61,6 +61,9 @@ type Page struct {
 	CancelPolicy string
 	CancelHours  int
 
+	StatusMode    string // "open" | "closed" | "" (aviso manual da barbearia, já filtrado por validade)
+	StatusMessage string
+
 	Services      []Service
 	Professionals []Professional
 	Hours         [7][]TimeRange // índice = dia da semana (0 = domingo)
@@ -84,10 +87,13 @@ func (r *Repository) Load(ctx context.Context, slug string) (*Page, error) {
 	}
 	var p Page
 	var phone, email, addr, city, postal, country, logoType, policy *string
+	var statusMode, statusMsg string
+	var statusUntil *time.Time
 	err := r.pool.QueryRow(ctx, `
 		SELECT t.id::text, t.slug, t.name, t.phone_e164, t.email, t.updated_at,
 		       l.address_line1, l.city, l.postal_code, l.country_code, l.latitude::float8, l.longitude::float8,
-		       b.primary_color, tl.content_type, ts.cancellation_notice_hours, ts.cancellation_policy_text
+		       b.primary_color, tl.content_type, ts.cancellation_notice_hours, ts.cancellation_policy_text,
+		       COALESCE(ts.shop_status, ''), ts.shop_status_message, ts.shop_status_until
 		FROM tenants t
 		JOIN tenant_branding b ON b.tenant_id = t.id
 		JOIN tenant_settings ts ON ts.tenant_id = t.id
@@ -95,7 +101,7 @@ func (r *Repository) Load(ctx context.Context, slug string) (*Page, error) {
 		LEFT JOIN tenant_logos tl ON tl.tenant_id = t.id
 		WHERE t.slug = $1 AND t.status = 'active'
 		LIMIT 1`, slug).Scan(new(string), &p.Slug, &p.Name, &phone, &email, &p.UpdatedAt,
-		&addr, &city, &postal, &country, &p.Lat, &p.Lng, &p.Primary, &logoType, &p.CancelHours, &policy)
+		&addr, &city, &postal, &country, &p.Lat, &p.Lng, &p.Primary, &logoType, &p.CancelHours, &policy, &statusMode, &statusMsg, &statusUntil)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -107,6 +113,9 @@ func (r *Repository) Load(ctx context.Context, slug string) (*Page, error) {
 			return ""
 		}
 		return strings.TrimSpace(*s)
+	}
+	if (statusMode == "open" || statusMode == "closed") && (statusUntil == nil || statusUntil.After(time.Now())) {
+		p.StatusMode, p.StatusMessage = statusMode, strings.TrimSpace(statusMsg)
 	}
 	p.Phone, p.Email, p.PostalCode, p.CountryCode, p.CancelPolicy = str(phone), str(email), str(postal), str(country), str(policy)
 	if a := str(addr); a != "" && a != placeholderAddress {

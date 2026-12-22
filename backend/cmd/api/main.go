@@ -190,6 +190,7 @@ func main() {
 			// Barber Business PWA
 			r.Get("/business/dashboard", businessHandler.DashboardHandler())
 			r.Get("/business/agenda", businessHandler.AgendaHandler())
+			r.Get("/business/bookings/pending", businessHandler.PendingBookingsHandler())
 			r.Patch("/business/bookings/{id}/status", businessHandler.UpdateBookingStatusHandler())
 			r.Get("/business/customers", businessHandler.CustomersHandler())
 			r.Get("/business/customers/{id}/export", businessHandler.ExportCustomerHandler())
@@ -212,6 +213,8 @@ func main() {
 			r.Get("/business/settings", businessHandler.GetSettingsHandler())
 			r.Get("/business/subscription", businessHandler.GetSubscriptionHandler())
 			r.Put("/business/settings", businessHandler.UpdateSettingsHandler())
+			r.Get("/business/shop-status", businessHandler.GetShopStatusHandler())
+			r.Put("/business/shop-status", businessHandler.UpdateShopStatusHandler())
 			r.Put("/business/branding/logo", businessHandler.SetLogoHandler())
 			r.Delete("/business/branding/logo", businessHandler.DeleteLogoHandler())
 			r.Get("/business/events", businessHandler.SSEHandler())

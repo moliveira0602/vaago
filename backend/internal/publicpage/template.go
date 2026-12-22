@@ -43,6 +43,10 @@ h1{margin:0;font-size:clamp(26px,6vw,38px);line-height:1.1;letter-spacing:-.025e
 .cta{display:inline-flex;align-items:center;justify-content:center;min-height:52px;margin-top:24px;padding:0 28px;border-radius:999px;background:var(--on-brand);color:var(--brand);font-weight:800;font-size:17px;text-decoration:none}
 .cta:focus-visible,.btn:focus-visible,a:focus-visible,button:focus-visible{outline:3px solid var(--lime);outline-offset:3px}
 .note{margin:12px 0 0;font-size:13px;opacity:.8}
+.status{display:flex;gap:10px;align-items:flex-start;margin-top:18px;padding:12px 14px;border-radius:14px;background:var(--on-brand);color:var(--brand);font-size:15px;line-height:1.4}
+.status b{font-weight:800}
+.status .dot{flex:none;width:10px;height:10px;margin-top:6px;border-radius:50%;background:#1f8a4c}
+.status.closed .dot{background:#b3261e}
 main{padding:8px 0 40px}
 section{margin-top:20px;padding:20px;background:#fff;border-radius:20px}
 h2{margin:0 0 12px;font-size:19px;letter-spacing:-.015em}
@@ -81,6 +85,7 @@ footer{padding:8px 0 40px;text-align:center;font-size:13px;color:var(--muted)}
         {{if .RatingText}}<p class="sub">★ {{.RatingText}}</p>{{end}}
       </div>
     </div>
+    {{if .StatusText}}<p class="status{{if .StatusClosed}} closed{{end}}" role="status"><span class="dot" aria-hidden="true"></span><span><b>{{.StatusText}}</b>{{if .StatusNote}} · {{.StatusNote}}{{end}}</span></p>{{end}}
     <a class="cta" href="{{.BookingURL}}?src=pagina">Marcar agora</a>
     <p class="note">Sem instalar nada. Escolhes o serviço, o profissional e o horário.</p>
   </div>

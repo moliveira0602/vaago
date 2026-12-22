@@ -62,12 +62,21 @@ type fakeMail struct {
 	mu      sync.Mutex
 	enabled bool
 	sent    []mailer.Message
+	reject  map[string]bool // destinatários que o servidor recusa de forma definitiva (550)
+	tries   map[string]int
 }
 
 func (f *fakeMail) Enabled() bool { return f.enabled }
 func (f *fakeMail) Send(_ context.Context, m mailer.Message) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.tries == nil {
+		f.tries = map[string]int{}
+	}
+	f.tries[m.To]++
+	if f.reject[m.To] {
+		return &mailer.RecipientError{Err: errors.New("550 The mail server could not deliver mail")}
+	}
 	f.sent = append(f.sent, m)
 	return nil
 }
@@ -416,4 +425,40 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// Um e-mail recusado de forma definitiva (550) não pode ficar a falhar em loop: fica registado como ignorado,
+// o job termina sem erro e os restantes destinatários e canais não são afetados.
+func TestIntegrationRejectedEmailIsNotRetried(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	bad := f.emails[f.owner]
+	f.mail.reject = map[string]bool{bad: true}
+	f.device(t, f.barber)
+
+	if err := f.n.BookingEvent(ctx, f.tenant, f.booking, 1, EventBookingCreated); err != nil {
+		t.Fatalf("uma recusa definitiva não deve devolver erro (o River repetiria o job): %v", err)
+	}
+	// Segunda execução (como um retry): não volta a tentar o endereço recusado.
+	if err := f.n.BookingEvent(ctx, f.tenant, f.booking, 1, EventBookingCreated); err != nil {
+		t.Fatal(err)
+	}
+	if f.mail.tries[bad] != 1 {
+		t.Fatalf("o endereço recusado foi tentado %d vezes (esperava 1)", f.mail.tries[bad])
+	}
+	var status, reason string
+	if err := f.pool.QueryRow(ctx, `SELECT status, COALESCE(skip_reason, '') FROM staff_notifications
+		WHERE tenant_id = $1 AND user_id = $2 AND channel = 'email'`, f.tenant, f.owner).Scan(&status, &reason); err != nil {
+		t.Fatal(err)
+	}
+	if status != "skipped" || !strings.Contains(reason, "recusado") {
+		t.Fatalf("estado do e-mail recusado: %q / %q", status, reason)
+	}
+	// O gerente e o push do barbeiro continuam a funcionar.
+	if len(f.mail.sent) != 1 || f.mail.sent[0].To != f.emails[f.manager] {
+		t.Fatalf("e-mails enviados: %v", f.mail.to())
+	}
+	if len(f.push.sent) != 1 {
+		t.Fatalf("push enviados: %d", len(f.push.sent))
+	}
 }

@@ -41,6 +41,15 @@ export interface TenantPublicProfile {
   cancellationPolicyText?: string;
   branding: TenantBranding;
   rating?: { average: number; count: number };
+  /** Aviso manual da barbearia (Aberta/Fechada + nota). Só informa: não bloqueia marcações. */
+  shopStatus?: ShopStatus;
+}
+
+export interface ShopStatus {
+  mode: "open" | "closed";
+  message?: string;
+  /** Fim do aviso (ISO). Ausente = até a barbearia o mudar. */
+  until?: string;
 }
 
 export interface ServiceItem {

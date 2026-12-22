@@ -5,14 +5,141 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/vaggo/backend/internal/auth"
 	"github.com/vaggo/backend/internal/entitlements"
 	"github.com/vaggo/backend/internal/publicpage"
+	"github.com/vaggo/backend/internal/tenants"
 )
 
 type settingsPayload struct {
 	RequireBookingApproval bool `json:"requireBookingApproval"`
+}
+
+// shopStatusView é o aviso Aberta/Fechada tal como a gestão o vê.
+type shopStatusView struct {
+	Mode    string     `json:"mode"` // "" (sem aviso) | "open" | "closed"
+	Message string     `json:"message"`
+	Until   *time.Time `json:"until,omitempty"`
+}
+
+type shopStatusRequest struct {
+	Mode     string `json:"mode"`     // "" limpa o aviso
+	Message  string `json:"message"`  // até 160 caracteres
+	Duration string `json:"duration"` // "today" = até ao fim do dia (hora da barbearia); "manual" = até eu mudar
+}
+
+func (h *Handler) loadShopStatus(r *http.Request, tenantID any) (shopStatusView, error) {
+	var v shopStatusView
+	var mode string
+	err := h.pool.QueryRow(r.Context(),
+		`SELECT COALESCE(shop_status, ''), shop_status_message, shop_status_until FROM tenant_settings WHERE tenant_id = $1`, tenantID).
+		Scan(&mode, &v.Message, &v.Until)
+	if err != nil {
+		return v, err
+	}
+	// Um aviso expirado conta como "sem aviso".
+	if a := tenants.ActiveShopStatus(mode, v.Message, v.Until, time.Now()); a != nil {
+		v.Mode = a.Mode
+	} else {
+		v = shopStatusView{}
+	}
+	return v, nil
+}
+
+// GetShopStatusHandler devolve o aviso Aberta/Fechada atual (dono/gerente).
+func (h *Handler) GetShopStatusHandler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := resolveAuthorizedTenant(r)
+		if !ok || !canManageAccess(scope.role) {
+			writeBrandingJSON(w, http.StatusForbidden, map[string]string{"error": "sem permissão para ver o aviso"})
+			return
+		}
+		v, err := h.loadShopStatus(r, scope.tenantID)
+		if err != nil {
+			writeBrandingJSON(w, http.StatusInternalServerError, map[string]string{"error": "erro ao carregar o aviso"})
+			return
+		}
+		writeBrandingJSON(w, http.StatusOK, v)
+	}
+}
+
+// UpdateShopStatusHandler define ou limpa o aviso Aberta/Fechada que os clientes veem na página e na app de marcação.
+// É só informação: não bloqueia marcações.
+func (h *Handler) UpdateShopStatusHandler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := resolveAuthorizedTenant(r)
+		if !ok || !canManageAccess(scope.role) {
+			writeBrandingJSON(w, http.StatusForbidden, map[string]string{"error": "sem permissão para alterar o aviso"})
+			return
+		}
+		var req shopStatusRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048)).Decode(&req); err != nil {
+			writeBrandingJSON(w, http.StatusBadRequest, map[string]string{"error": "pedido inválido"})
+			return
+		}
+		req.Mode = strings.TrimSpace(req.Mode)
+		req.Message = strings.TrimSpace(req.Message)
+		if req.Mode != "" && req.Mode != "open" && req.Mode != "closed" {
+			writeBrandingJSON(w, http.StatusBadRequest, map[string]string{"error": "estado inválido"})
+			return
+		}
+		if utf8.RuneCountInString(req.Message) > 160 {
+			writeBrandingJSON(w, http.StatusBadRequest, map[string]string{"error": "a mensagem pode ter no máximo 160 caracteres"})
+			return
+		}
+		for _, c := range req.Message {
+			if c < 0x20 || c == 0x7f {
+				writeBrandingJSON(w, http.StatusBadRequest, map[string]string{"error": "a mensagem tem caracteres inválidos"})
+				return
+			}
+		}
+		if req.Duration != "" && req.Duration != "today" && req.Duration != "manual" {
+			writeBrandingJSON(w, http.StatusBadRequest, map[string]string{"error": "duração inválida"})
+			return
+		}
+		var until *time.Time
+		var mode any
+		if req.Mode == "" {
+			req.Message = "" // limpar o aviso apaga também a mensagem
+		} else {
+			mode = req.Mode
+			if req.Duration == "today" {
+				var tz string
+				_ = h.pool.QueryRow(r.Context(), `SELECT timezone FROM tenants WHERE id = $1`, scope.tenantID).Scan(&tz)
+				loc, err := time.LoadLocation(tz)
+				if err != nil {
+					loc = time.UTC
+				}
+				now := time.Now().In(loc)
+				end := time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, loc).UTC()
+				until = &end
+			}
+		}
+		tx, err := h.pool.Begin(r.Context())
+		if err != nil {
+			writeBrandingJSON(w, http.StatusInternalServerError, map[string]string{"error": "erro ao guardar o aviso"})
+			return
+		}
+		defer func() { _ = tx.Rollback(r.Context()) }()
+		actor, _ := auth.UserFromContext(r.Context())
+		if _, err := tx.Exec(r.Context(),
+			`UPDATE tenant_settings SET shop_status = $2, shop_status_message = $3, shop_status_until = $4, updated_at = now() WHERE tenant_id = $1`,
+			scope.tenantID, mode, req.Message, until); err != nil {
+			writeBrandingJSON(w, http.StatusInternalServerError, map[string]string{"error": "erro ao guardar o aviso"})
+			return
+		}
+		if _, err := tx.Exec(r.Context(),
+			`INSERT INTO audit_logs (tenant_id, actor_user_id, action, resource_type, resource_id, metadata)
+			 VALUES ($1, $2, 'tenant.shop_status_updated', 'tenant_settings', $3, jsonb_build_object('mode', $4::text, 'hasMessage', $5::boolean))`,
+			scope.tenantID, actor.ID, scope.tenantID.String(), req.Mode, req.Message != ""); err != nil || tx.Commit(r.Context()) != nil {
+			writeBrandingJSON(w, http.StatusInternalServerError, map[string]string{"error": "erro ao guardar o aviso"})
+			return
+		}
+		v, _ := h.loadShopStatus(r, scope.tenantID)
+		writeBrandingJSON(w, http.StatusOK, v)
+	}
 }
 
 // GetSettingsHandler devolve as definições de marcação da barbearia (só dono/gerente).

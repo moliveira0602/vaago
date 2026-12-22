@@ -1,6 +1,7 @@
 package mailer
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -35,5 +36,24 @@ func TestEnabled(t *testing.T) {
 	}
 	if !New(Config{Host: "h", User: "u", Password: "p"}).Enabled() {
 		t.Error("com credenciais deve estar ativo")
+	}
+}
+
+func TestRecipientRejection(t *testing.T) {
+	// Endereço inválido: recusa definitiva, sem sequer ligar ao servidor.
+	m := New(Config{Host: "127.0.0.1", Port: 1, User: "a@b.pt", Password: "x"})
+	err := m.Send(context.Background(), Message{To: "isto não é um e-mail", Subject: "x", Text: "x", HTML: "x"})
+	if !IsRecipientRejected(err) {
+		t.Fatalf("endereço inválido devia ser recusa definitiva: %v", err)
+	}
+	// Falhas de ligação são temporárias: o job deve ser repetido.
+	err = m.Send(context.Background(), Message{To: "ok@example.com", Subject: "x", Text: "x", HTML: "x"})
+	if err == nil || IsRecipientRejected(err) {
+		t.Fatalf("falha de ligação não é recusa do destinatário: %v", err)
+	}
+	for code, want := range map[int]bool{550: true, 551: true, 553: true, 501: true, 450: false, 421: false, 535: false, 554: false} {
+		if permanentRecipientCode(code) != want {
+			t.Errorf("código %d: esperava %v", code, want)
+		}
 	}
 }

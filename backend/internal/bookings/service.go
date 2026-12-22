@@ -463,6 +463,60 @@ func (s *Service) enqueueConfirmation(ctx context.Context, tx pgx.Tx, tenantID, 
 	return nil
 }
 
+// CancelByStaff é o cancelamento (ou recusa, se estava pendente) feito pela barbearia. Na mesma transação regista o evento
+// e enfileira o aviso ao cliente (e-mail e push), desde que a marcação ainda não tenha passado.
+// professionalID, se não nulo, restringe a marcações desse profissional.
+func (s *Service) CancelByStaff(ctx context.Context, tenantID, bookingID uuid.UUID, professionalID *uuid.UUID, actorID *uuid.UUID) error {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var status string
+	var version int
+	var startsAt time.Time
+	err = tx.QueryRow(ctx, `
+		SELECT status::text, version, starts_at FROM bookings
+		WHERE tenant_id = $1 AND id = $2 AND ($3::uuid IS NULL OR professional_id = $3)
+		FOR UPDATE
+	`, tenantID, bookingID, professionalID).Scan(&status, &version, &startsAt)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrBookingNotFound
+		}
+		return err
+	}
+	if !CanTransition(status, "cancelled") {
+		return ErrInvalidTransition
+	}
+	newVersion := version + 1
+	if _, err := tx.Exec(ctx, `
+		UPDATE bookings SET status = 'cancelled', version = $3, updated_at = now()
+		WHERE tenant_id = $1 AND id = $2
+	`, tenantID, bookingID, newVersion); err != nil {
+		return err
+	}
+	eventType := EventCancelledByShop
+	if status == "pending" {
+		eventType = EventDeclined
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO booking_events (tenant_id, booking_id, event_type, actor_type, actor_id, payload)
+		VALUES ($1, $2, $3, 'staff', $4, jsonb_build_object('previousStatus', $5::text))
+	`, tenantID, bookingID, "booking_cancelled_by_staff", actorID, status); err != nil {
+		return err
+	}
+	if s.riverClient != nil && startsAt.After(time.Now()) {
+		if _, err := s.riverClient.InsertTx(ctx, tx, BookingConfirmationArgs{
+			TenantID: tenantID, BookingID: bookingID, BookingVersion: newVersion, EventType: eventType,
+		}, nil); err != nil {
+			return fmt.Errorf("enfileirar aviso de cancelamento: %w", err)
+		}
+	}
+	return tx.Commit(ctx)
+}
+
 // Accept é a aceitação da marcação pela barbearia: pending -> confirmed. Na mesma transação
 // regista o evento e enfileira o email e a notificação push ao cliente, mais os lembretes.
 // professionalID, se não nulo, restringe a marcações desse profissional.

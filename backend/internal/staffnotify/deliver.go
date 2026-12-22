@@ -192,6 +192,10 @@ func (d *Deliverer) sendEmail(ctx context.Context, msg Message, rc Recipient) (s
 	m := msg.Email
 	m.To = rc.Email
 	if err := d.Mail.Send(ctx, m); err != nil {
+		if mailer.IsRecipientRejected(err) {
+			// Recusa definitiva (ex.: 550): repetir não resolve. Fica registado como ignorado, sem novas tentativas.
+			return "skipped", "e-mail recusado pelo servidor: " + err.Error(), ""
+		}
 		return "failed", "", err.Error()
 	}
 	return "sent", "", ""

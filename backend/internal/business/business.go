@@ -372,6 +372,26 @@ func (h *Handler) UpdateBookingStatusHandler() http.HandlerFunc {
 			return
 		}
 
+		// Cancelar ou recusar: avisa o cliente por e-mail e push (CancelByStaff enfileira o aviso na mesma transação).
+		if req.Status == "cancelled" && h.bookings != nil {
+			var actor *uuid.UUID
+			if u, ok := auth.UserFromContext(r.Context()); ok {
+				actor = &u.ID
+			}
+			switch err := h.bookings.CancelByStaff(r.Context(), scope.tenantID, bookingID, scope.professionalID, actor); {
+			case err == nil:
+				h.broker.Broadcast(scope.tenantID, fmt.Sprintf(`{"type":"booking_updated","bookingId":"%s","status":"cancelled"}`, bookingID))
+				w.WriteHeader(http.StatusNoContent)
+			case errors.Is(err, bookings.ErrBookingNotFound):
+				http.Error(w, `{"error":"marcação não encontrada"}`, http.StatusNotFound)
+			case errors.Is(err, bookings.ErrInvalidTransition):
+				http.Error(w, `{"error":"estado da marcação alterado por outro utilizador"}`, http.StatusConflict)
+			default:
+				http.Error(w, `{"error":"erro ao cancelar marcação"}`, http.StatusInternalServerError)
+			}
+			return
+		}
+
 		paidCents := 0
 		if req.Status == "completed" {
 			paidCents = priceCents

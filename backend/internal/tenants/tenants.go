@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -37,14 +38,33 @@ type Branding struct {
 	SurfaceColor      string  `json:"surfaceColor"`
 }
 
+// ShopStatus é o aviso manual da barbearia aos clientes (Aberta/Fechada + mensagem curta).
+type ShopStatus struct {
+	Mode    string     `json:"mode"` // "open" | "closed"
+	Message string     `json:"message,omitempty"`
+	Until   *time.Time `json:"until,omitempty"`
+}
+
+// ActiveShopStatus devolve o aviso se existir e ainda não tiver expirado; senão nil.
+func ActiveShopStatus(mode, message string, until *time.Time, now time.Time) *ShopStatus {
+	if mode != "open" && mode != "closed" {
+		return nil
+	}
+	if until != nil && !until.After(now) {
+		return nil
+	}
+	return &ShopStatus{Mode: mode, Message: strings.TrimSpace(message), Until: until}
+}
+
 type PublicProfile struct {
 	Tenant
-	Address                 *string  `json:"address,omitempty"`
-	City                    *string  `json:"city,omitempty"`
-	CancellationNoticeHours int      `json:"cancellationNoticeHours"`
-	CancellationPolicyText  *string  `json:"cancellationPolicyText,omitempty"`
-	Branding                Branding `json:"branding"`
-	Rating                  Rating   `json:"rating"`
+	Address                 *string     `json:"address,omitempty"`
+	City                    *string     `json:"city,omitempty"`
+	CancellationNoticeHours int         `json:"cancellationNoticeHours"`
+	CancellationPolicyText  *string     `json:"cancellationPolicyText,omitempty"`
+	Branding                Branding    `json:"branding"`
+	Rating                  Rating      `json:"rating"`
+	ShopStatus              *ShopStatus `json:"shopStatus,omitempty"`
 }
 
 // Rating resume as avaliações visíveis da barbearia.
@@ -91,7 +111,8 @@ func (r *Repository) GetPublicProfile(ctx context.Context, tenantID uuid.UUID) (
 		       l.address_line1, l.city, ts.cancellation_notice_hours, ts.cancellation_policy_text,
 		       COALESCE('data:' || tl.content_type || ';base64,' || translate(encode(tl.data, 'base64'), E'\n', ''), b.logo_url),
 		       b.cover_photo_url, b.primary_color, b.primary_dark_color,
-		       b.primary_light_color, b.background_color, b.surface_color
+		       b.primary_light_color, b.background_color, b.surface_color,
+		       COALESCE(ts.shop_status, ''), ts.shop_status_message, ts.shop_status_until
 		FROM tenants t
 		LEFT JOIN locations l ON l.tenant_id = t.id AND l.is_primary = true
 		JOIN tenant_settings ts ON ts.tenant_id = t.id
@@ -101,6 +122,8 @@ func (r *Repository) GetPublicProfile(ctx context.Context, tenantID uuid.UUID) (
 		LIMIT 1
 	`
 	var p PublicProfile
+	var statusMode, statusMessage string
+	var statusUntil *time.Time
 	err := r.pool.QueryRow(ctx, query, tenantID).Scan(
 		&p.ID, &p.Slug, &p.Name, &p.Status, &p.Timezone, &p.Locale, &p.Currency, &p.Phone,
 		&p.Address, &p.City,
@@ -108,10 +131,12 @@ func (r *Repository) GetPublicProfile(ctx context.Context, tenantID uuid.UUID) (
 		&p.Branding.LogoURL, &p.Branding.CoverPhotoURL,
 		&p.Branding.PrimaryColor, &p.Branding.PrimaryDarkColor,
 		&p.Branding.PrimaryLightColor, &p.Branding.BackgroundColor, &p.Branding.SurfaceColor,
+		&statusMode, &statusMessage, &statusUntil,
 	)
 	if err != nil {
 		return nil, err
 	}
+	p.ShopStatus = ActiveShopStatus(statusMode, statusMessage, statusUntil, time.Now())
 	_ = r.pool.QueryRow(ctx, `SELECT COALESCE(ROUND(AVG(rating)::numeric, 1), 0)::float8, COUNT(*) FROM reviews WHERE tenant_id = $1 AND is_visible`, tenantID).Scan(&p.Rating.Average, &p.Rating.Count)
 	return &p, nil
 }

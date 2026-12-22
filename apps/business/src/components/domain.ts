@@ -15,6 +15,16 @@ export interface AgendaBooking {
   services: string[];
 }
 
+/** Marcação à espera de confirmação, de qualquer dia. */
+export interface PendingBooking extends AgendaBooking {
+  createdAt: string;
+}
+
+export function formatDayTime(iso: string, timezone: string): string {
+  const day = new Intl.DateTimeFormat("pt-PT", { weekday: "short", day: "numeric", month: "short", timeZone: timezone }).format(new Date(iso)).replace(/\./g, "");
+  return `${day} às ${formatTime(iso, timezone)}`;
+}
+
 export interface CustomerRow {
   id: string;
   fullName: string;
