@@ -2,7 +2,8 @@
 # Publica no VPS (vaago.online): frontends estáticos (zips) e/ou binários da API.
 #   scripts/deploy-vps.sh web   -> reconstrói os 3 zips e extrai-os nas pastas dos subdomínios
 #   scripts/deploy-vps.sh api   -> recompila api/worker/migrate e reinicia (aplica migrações)
-#   scripts/deploy-vps.sh all
+#   scripts/deploy-vps.sh site  -> proxy PHP, .htaccess da raiz (com cópia de segurança), fonte e imagem de partilha
+#   scripts/deploy-vps.sh all   -> web + api + site
 # Subdomínio da app do cliente de uma nova barbearia: ver deploy/vps/README.md
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -18,6 +19,20 @@ if [[ $what == web || $what == all ]]; then
     # a mesma app do cliente serve todas as barbearias; cada subdomínio tem a sua cópia
     for d in *.vaago.online; do case $d in app.*|admin.*) ;; *) unzip -oq ~/vaggo/releases/vaggo-customer.zip -d "$d";; esac; done
     echo "web publicado"'
+fi
+if [[ $what == site || $what == all ]]; then
+  # Ficheiros novos da home/páginas públicas. Não toca em index.html, style.css, pitch/ nem no resto de assets/.
+  "${SCP[@]}" "$ROOT/deploy/vps/api-proxy.php" "$HOST:vaggo/releases/_api.php"
+  "${SCP[@]}" "$ROOT/deploy/vps/htaccess-home" "$HOST:vaggo/releases/htaccess-home"
+  "${SCP[@]}" "$ROOT/deploy/vps/home/assets/og-vaago.png" "$HOST:vaggo/releases/og-vaago.png"
+  "${SCP[@]}" "$ROOT/deploy/vps/home/assets/fonts/plus-jakarta-sans-latin.woff2" "$HOST:vaggo/releases/plus-jakarta-sans-latin.woff2"
+  "${SSH[@]}" 'set -e; cd ~/public_html; R=$HOME/vaggo/releases
+    cp -p .htaccess ".htaccess.bak-$(date +%Y%m%d-%H%M%S)"
+    mkdir -p assets/fonts
+    cp "$R/og-vaago.png" assets/og-vaago.png; cp "$R/plus-jakarta-sans-latin.woff2" assets/fonts/plus-jakarta-sans-latin.woff2
+    cp "$R/_api.php" _api.php.new; mv -f _api.php.new _api.php
+    cp "$R/htaccess-home" .htaccess.new; mv -f .htaccess.new .htaccess
+    echo "site publicado"'
 fi
 if [[ $what == api || $what == all ]]; then
   GO=${GO:-go}

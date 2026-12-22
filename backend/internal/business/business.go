@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/vaggo/backend/internal/auth"
 	"github.com/vaggo/backend/internal/bookings"
+	"github.com/vaggo/backend/internal/publicpage"
 )
 
 type SSEBroker struct {
@@ -57,9 +58,16 @@ func (b *SSEBroker) Broadcast(tenantID uuid.UUID, event string) {
 }
 
 type Handler struct {
-	pool     *pgxpool.Pool
-	broker   *SSEBroker
-	bookings *bookings.Service // aceitação de marcações (envia email + push ao cliente)
+	pool        *pgxpool.Pool
+	broker      *SSEBroker
+	bookings    *bookings.Service // aceitação de marcações (envia email + push ao cliente)
+	publicPages publicpage.Config // endereços públicos (página, marcação, QR)
+}
+
+// WithPublicPages define os endereços públicos usados na partilha da página da barbearia.
+func (h *Handler) WithPublicPages(cfg publicpage.Config) *Handler {
+	h.publicPages = cfg
+	return h
 }
 
 // WithBookings liga o serviço de marcações, necessário para aceitar marcações pendentes.

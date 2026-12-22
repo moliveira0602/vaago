@@ -24,6 +24,7 @@ import (
 	"github.com/vaggo/backend/internal/config"
 	"github.com/vaggo/backend/internal/database"
 	"github.com/vaggo/backend/internal/entitlements"
+	"github.com/vaggo/backend/internal/publicpage"
 	"github.com/vaggo/backend/internal/push"
 	"github.com/vaggo/backend/internal/recovery"
 	"github.com/vaggo/backend/internal/security"
@@ -75,7 +76,7 @@ func main() {
 	bookingSvc := bookings.NewService(pool, availRepo, riverClient)
 	sseBroker := business.NewSSEBroker()
 	bookingHandler := bookings.NewHandler(bookingSvc, availRepo, sseBroker)
-	businessHandler := business.NewHandler(pool, sseBroker).WithBookings(bookingSvc)
+	businessHandler := business.NewHandler(pool, sseBroker).WithBookings(bookingSvc).WithPublicPages(publicpage.Config{BaseDomain: cfg.PlatformBaseDomain})
 	adminHandler := admin.NewHandler(pool)
 	var smsSender recovery.Sender = recovery.UnconfiguredSender{}
 	if cfg.AppEnv == "development" {
@@ -119,6 +120,17 @@ func main() {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ready"})
 	})
+
+	// Páginas públicas das barbearias (HTML para pessoas e motores de pesquisa), fora de /api/v1.
+	pagesHandler := publicpage.NewHandler(pool, publicpage.Config{BaseDomain: cfg.PlatformBaseDomain}, logger)
+	r.Get("/b/{slug}", pagesHandler.PageHandler())
+	r.Head("/b/{slug}", pagesHandler.PageHandler())
+	r.Get("/b/{slug}/logo", pagesHandler.LogoHandler())
+	r.Get("/b/{slug}/qr.png", pagesHandler.QRHandler())
+	r.Get("/sitemap.xml", pagesHandler.SitemapHandler())
+	r.Head("/sitemap.xml", pagesHandler.SitemapHandler())
+	r.Get("/robots.txt", pagesHandler.RobotsHandler())
+	r.Head("/robots.txt", pagesHandler.RobotsHandler())
 
 	r.Route("/api/v1", func(r chi.Router) {
 		// Preçário: público e sem barbearia (alimenta a landing da Vaago).
@@ -166,6 +178,8 @@ func main() {
 			r.Get("/business/reports", businessHandler.ReportsHandler())
 			r.Get("/business/reviews", businessHandler.ReviewsHandler())
 			r.Get("/business/branding", businessHandler.GetBrandingHandler())
+			r.Get("/business/share", businessHandler.GetShareHandler())
+			r.Get("/business/share/qr.png", businessHandler.GetShareQRHandler())
 			r.Get("/business/settings", businessHandler.GetSettingsHandler())
 			r.Get("/business/subscription", businessHandler.GetSubscriptionHandler())
 			r.Put("/business/settings", businessHandler.UpdateSettingsHandler())

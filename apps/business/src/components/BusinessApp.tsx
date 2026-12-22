@@ -27,6 +27,7 @@ import {
   InstallPrompt,
 } from "@vaggo/ui";
 import { formatCurrency, formatDurationMinutes } from "@vaggo/config";
+import { ShareSection } from "./ShareSection";
 import type { AuthUser, BookingStatus } from "@vaggo/types";
 import { ServicesPanel } from "./ServicesPanel";
 import { SchedulePanel } from "./SchedulePanel";
@@ -661,6 +662,7 @@ export function BusinessApp() {
                 {approvalError ? <p role="alert" className="text-[13px] text-[var(--color-danger,#b3261e)]">{approvalError}</p> : null}
               </section>
             ) : null}
+            {canManageTeam ? <ShareSection /> : null}
             {canManageTeam ? (
               <section aria-label="Logo da barbearia" className="rounded-[20px] bg-[var(--color-surface)] shadow-[var(--shadow-sm)] p-4 space-y-3">
                 <p className="text-[15px] font-semibold">Logo da barbearia</p>

@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/vaggo/backend/internal/auth"
+	"github.com/vaggo/backend/internal/publicpage"
 	"github.com/vaggo/backend/internal/security"
 )
 
@@ -83,13 +84,15 @@ func TestIntegrationIndividualBarberAccess(t *testing.T) {
 	}
 
 	authSvc := auth.NewService(pool, false)
-	h := NewHandler(pool, NewSSEBroker())
+	h := NewHandler(pool, NewSSEBroker()).WithPublicPages(publicpage.Config{BaseDomain: "vaago.online"})
 	router := chi.NewRouter()
 	router.Post("/auth/login", authSvc.LoginHandler())
 	router.Group(func(r chi.Router) {
 		r.Use(authSvc.RequireAuth)
 		r.Get("/auth/me", authSvc.MeHandler())
 		r.Post("/auth/password", authSvc.ChangePasswordHandler())
+		r.Get("/business/share", h.GetShareHandler())
+		r.Get("/business/share/qr.png", h.GetShareQRHandler())
 		r.Get("/business/dashboard", h.DashboardHandler())
 		r.Get("/business/agenda", h.AgendaHandler())
 		r.Get("/business/customers", h.CustomersHandler())
@@ -158,6 +161,24 @@ func TestIntegrationIndividualBarberAccess(t *testing.T) {
 	}
 	if res := call(owner, http.MethodGet, "/business/agenda?date="+date, ""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), bookingA.String()) || !strings.Contains(res.Body.String(), bookingB.String()) {
 		t.Fatalf("agenda da gestão: %d %s", res.Code, res.Body.String())
+	}
+	// Partilha da página pública: só dono/gerente; o barbeiro não vê o link de gestão.
+	res := call(owner, http.MethodGet, "/business/share", "")
+	var share struct {
+		Slug, PageURL, BookingURL, WhatsAppURL, EmbedSnippet string
+	}
+	_ = json.Unmarshal(res.Body.Bytes(), &share)
+	if res.Code != http.StatusOK || share.PageURL != "https://vaago.online/b/barber-test-"+unique || !strings.Contains(share.WhatsAppURL, "wa.me") || !strings.Contains(share.EmbedSnippet, share.PageURL) {
+		t.Fatalf("partilha da gestão: %d %s", res.Code, res.Body.String())
+	}
+	if res := call(owner, http.MethodGet, "/business/share/qr.png", ""); res.Code != http.StatusOK || res.Header().Get("Content-Type") != "image/png" || res.Body.Len() < 100 {
+		t.Fatalf("QR da gestão: %d", res.Code)
+	}
+	if res := call(a, http.MethodGet, "/business/share", ""); res.Code != http.StatusForbidden {
+		t.Fatalf("barbeiro viu a partilha: %d", res.Code)
+	}
+	if res := call(a, http.MethodGet, "/business/share/qr.png", ""); res.Code != http.StatusForbidden {
+		t.Fatalf("barbeiro obteve o QR: %d", res.Code)
 	}
 	if res := call(a, http.MethodPost, "/business/professionals", `{"name":"Outro barbeiro","isActive":true}`); res.Code != http.StatusForbidden {
 		t.Fatalf("barbeiro criou profissional: %d", res.Code)
@@ -249,7 +270,7 @@ func TestIntegrationIndividualBarberAccess(t *testing.T) {
 		t.Fatalf("gestão criou acesso: %d %s", res.Code, res.Body.String())
 	}
 	c := login(newEmail, password)
-	res := call(c, http.MethodGet, "/auth/me", "")
+	res = call(c, http.MethodGet, "/auth/me", "")
 	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), proC.String()) {
 		t.Fatalf("novo barbeiro sem perfil: %d %s", res.Code, res.Body.String())
 	}

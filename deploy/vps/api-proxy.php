@@ -1,6 +1,7 @@
 <?php
 // Proxy mínimo para a API Go (127.0.0.1:8480). Existe porque a conta não pode configurar o
-// ProxyPass do Apache (ver deploy/vps/README.md). Só encaminha /api/v1/* e o manifest.
+// ProxyPass do Apache (ver deploy/vps/README.md). Só encaminha /api/v1/*, o manifest e as páginas
+// públicas das barbearias (/b/<slug>, logótipo e QR), o sitemap.xml e o robots.txt do domínio principal.
 declare(strict_types=1);
 
 const UPSTREAM = 'http://127.0.0.1:8480';
@@ -19,7 +20,9 @@ $query = parse_url($uri, PHP_URL_QUERY);
 if ($path === '/manifest.webmanifest') {
     $path = '/api/v1/public/manifest.webmanifest';
 }
-if (strpos($path, '/api/v1/') !== 0 || strpos($path, '..') !== false || !preg_match('#^/api/v1/[A-Za-z0-9._~%/\-]*$#', $path)) {
+// Páginas públicas (HTML para pessoas e motores de pesquisa): só no domínio principal e só leitura.
+$public = (bool) preg_match('#^/(b/[a-z0-9-]{1,63}(/logo|/qr\.png)?|sitemap\.xml|robots\.txt)$#', $path);
+if (!$public && (strpos($path, '/api/v1/') !== 0 || strpos($path, '..') !== false || !preg_match('#^/api/v1/[A-Za-z0-9._~%/\-]*$#', $path))) {
     fail(404, 'não encontrado');
 }
 // Só o nosso domínio; este valor é o que a API usa para escolher a barbearia.
@@ -30,6 +33,12 @@ if (!preg_match('/^([a-z0-9-]+\.)*vaago\.online$/', $host)) {
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 if (!in_array($method, ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'], true)) {
     fail(405, 'método não permitido');
+}
+if ($public && !in_array($method, ['GET', 'HEAD'], true)) {
+    fail(405, 'método não permitido');
+}
+if ($public && !preg_match('/^(www\.)?vaago\.online$/', $host)) {
+    fail(404, 'não encontrado');
 }
 $body = null;
 if (in_array($method, ['POST', 'PUT', 'PATCH', 'DELETE'], true)) {
@@ -72,7 +81,7 @@ curl_setopt_array($ch, [
         if (stripos($trim, 'HTTP/') === 0) {
             $parts = explode(' ', $trim, 3);
             if (isset($parts[1])) { http_response_code((int) $parts[1]); }
-        } elseif (preg_match('/^(Content-Type|Cache-Control|Set-Cookie|ETag|Content-Disposition):/i', $trim)) {
+        } elseif (preg_match('/^(Content-Type|Cache-Control|Set-Cookie|ETag|Content-Disposition|Content-Security-Policy|X-Robots-Tag|Content-Language|Last-Modified|Vary|Link):/i', $trim)) {
             header($trim, stripos($trim, 'Set-Cookie:') !== 0);
         }
         return $len;
