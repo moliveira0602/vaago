@@ -67,6 +67,7 @@ type overviewResponse struct {
 	ActiveUsers             int            `json:"activeUsers"`
 	ActivePushSubscriptions int            `json:"activePushSubscriptions"`
 	Queue                   map[string]int `json:"queue"`
+	FailedJobs7d            int            `json:"failedJobs7d"`
 	Stats                   *platformStats `json:"stats"`
 }
 
@@ -123,6 +124,8 @@ func (h *Handler) OverviewHandler() http.HandlerFunc {
 			}
 			qrows.Close()
 		}
+		// Só conta o que ainda importa: o que está a repetir e o que foi descartado na última semana.
+		_ = h.pool.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE state = 'retryable' OR (state = 'discarded' AND COALESCE(finalized_at, created_at) > now() - interval '7 days')`).Scan(&out.FailedJobs7d)
 		stats, err := h.loadPlatformStats(ctx)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "erro ao carregar estatísticas")

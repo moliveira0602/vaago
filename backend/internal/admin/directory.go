@@ -463,7 +463,7 @@ func (h *Handler) DeliveriesHandler() http.HandlerFunc {
 		if jrows, err := h.pool.Query(ctx, `
 			SELECT id, kind, state::text, attempt, max_attempts, created_at, finalized_at,
 			  CASE WHEN array_length(errors, 1) > 0 THEN left(errors[array_length(errors, 1)]->>'error', 400) END
-			FROM river_job WHERE state IN ('retryable', 'discarded') ORDER BY id DESC LIMIT 30`); err == nil {
+			FROM river_job WHERE state = 'retryable' OR (state = 'discarded' AND COALESCE(finalized_at, created_at) > now() - interval '7 days') ORDER BY id DESC LIMIT 30`); err == nil {
 			for jrows.Next() {
 				var j failedJobRow
 				if jrows.Scan(&j.ID, &j.Kind, &j.State, &j.Attempt, &j.MaxAttempts, &j.CreatedAt, &j.FinalizedAt, &j.LastError) == nil {

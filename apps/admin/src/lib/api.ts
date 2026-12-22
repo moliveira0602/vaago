@@ -37,6 +37,7 @@ export interface Overview {
   activeUsers: number;
   activePushSubscriptions: number;
   queue: Record<string, number>;
+  failedJobs7d: number;
   stats: PlatformStats | null;
 }
 

@@ -42,12 +42,12 @@ export function OverviewPanel() {
   if (!data) return <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4" aria-busy="true">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-28 w-full" />)}</div>;
 
   const s = data.stats;
-  const failedJobs = (data.queue.retryable ?? 0) + (data.queue.discarded ?? 0);
+  const failedJobs = data.failedJobs7d;
   const attention: { text: string }[] = [];
   if (s?.trialEndingSoon) attention.push({ text: `${s.trialEndingSoon} ${s.trialEndingSoon === 1 ? "período experimental acaba" : "períodos experimentais acabam"} nos próximos 3 dias: combina o plano com ${s.trialEndingSoon === 1 ? "essa barbearia" : "essas barbearias"}.` });
   if (s?.trialExpired) attention.push({ text: `${s.trialExpired} ${s.trialExpired === 1 ? "período experimental já terminou" : "períodos experimentais já terminaram"} sem plano atribuído.` });
   if (s?.inactiveTenants) attention.push({ text: `${s.inactiveTenants} ${s.inactiveTenants === 1 ? "barbearia ativa sem" : "barbearias ativas sem"} marcações novas há 14 dias.` });
-  if (failedJobs) attention.push({ text: `${failedJobs} ${failedJobs === 1 ? "trabalho da fila falhou" : "trabalhos da fila falharam"}: vê o separador Entregas e erros.` });
+  if (failedJobs) attention.push({ text: `${failedJobs} ${failedJobs === 1 ? "trabalho da fila falhou" : "trabalhos da fila falharam"} esta semana: vê o separador Entregas e erros.` });
   if (data.tenants.suspended) attention.push({ text: `${data.tenants.suspended} ${data.tenants.suspended === 1 ? "barbearia suspensa" : "barbearias suspensas"}.` });
   const queueEntries = Object.entries(data.queue);
   const plans = s ? Object.entries(s.byPlan).sort((a, b) => b[1] - a[1]) : [];

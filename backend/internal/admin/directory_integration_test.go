@@ -196,10 +196,50 @@ func TestIntegrationDirectoryDeliveriesAndOverview(t *testing.T) {
 		t.Fatalf("entregas: %+v", d)
 	}
 
+	// Falhas da fila: só contam as recentes. Um descarte com mais de 7 dias já não alarma nem aparece.
+	kind := "it-" + e.unique
+	var existing *string
+	_ = e.pool.QueryRow(context.Background(), `SELECT to_regclass('river_job')::text`).Scan(&existing)
+	if existing == nil { // a fila é do River; na base de testes cria-se só o que as consultas usam
+		if _, err := e.pool.Exec(context.Background(), `CREATE TABLE river_job (id BIGSERIAL PRIMARY KEY, kind TEXT NOT NULL, state TEXT NOT NULL, args JSONB NOT NULL DEFAULT '{}', max_attempts INT NOT NULL DEFAULT 6, attempt INT NOT NULL DEFAULT 0, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), finalized_at TIMESTAMPTZ, errors JSONB[])`); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _, _ = e.pool.Exec(context.Background(), `DROP TABLE IF EXISTS river_job`) })
+	}
+	t.Cleanup(func() { _, _ = e.pool.Exec(context.Background(), `DELETE FROM river_job WHERE kind = $1`, kind) })
+	var recentID, oldID int64
+	if err := e.pool.QueryRow(context.Background(), `INSERT INTO river_job (kind, state, args, max_attempts, attempt, finalized_at) VALUES ($1, 'discarded', '{}', 6, 6, now() - interval '1 hour') RETURNING id`, kind).Scan(&recentID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.pool.QueryRow(context.Background(), `INSERT INTO river_job (kind, state, args, max_attempts, attempt, finalized_at) VALUES ($1, 'discarded', '{}', 6, 6, now() - interval '10 days') RETURNING id`, kind).Scan(&oldID); err != nil {
+		t.Fatal(err)
+	}
+	d = decode[delResp](t, e.do(http.MethodGet, "/admin/deliveries", nil, e.adminCk))
+	hasRecent, hasOld := false, false
+	for _, j := range d.FailedJobs {
+		hasRecent = hasRecent || j.ID == recentID
+		hasOld = hasOld || j.ID == oldID
+	}
+	if !hasRecent || hasOld {
+		t.Errorf("a lista só mostra falhas recentes: recente=%v antigo=%v", hasRecent, hasOld)
+	}
+
 	type overview struct {
-		Stats *platformStats `json:"stats"`
+		Stats        *platformStats `json:"stats"`
+		FailedJobs7d int            `json:"failedJobs7d"`
 	}
 	o := decode[overview](t, e.do(http.MethodGet, "/admin/overview", nil, e.adminCk))
+	if o.FailedJobs7d < 1 {
+		t.Errorf("a falha recente tem de contar: %d", o.FailedJobs7d)
+	}
+	if _, err := e.pool.Exec(context.Background(), `DELETE FROM river_job WHERE id = $1`, recentID); err != nil {
+		t.Fatal(err)
+	}
+	var before int
+	_ = e.pool.QueryRow(context.Background(), `SELECT count(*) FROM river_job WHERE state = 'retryable' OR (state = 'discarded' AND COALESCE(finalized_at, created_at) > now() - interval '7 days')`).Scan(&before)
+	if o2 := decode[overview](t, e.do(http.MethodGet, "/admin/overview", nil, e.adminCk)); o2.FailedJobs7d != before {
+		t.Errorf("o contador não pode incluir o descarte antigo: %d vs %d", o2.FailedJobs7d, before)
+	}
 	if o.Stats == nil || o.Stats.Signups7d < 1 || o.Stats.Customers < 1 || o.Stats.BookingsTotal < 1 || o.Stats.Users < 2 || len(o.Stats.Recent) < 1 || o.Stats.ByPlan == nil {
 		t.Fatalf("estatísticas: %+v", o.Stats)
 	}
