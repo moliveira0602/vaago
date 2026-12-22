@@ -537,41 +537,27 @@ export function BookingFlow() {
       </>
     ) : null;
 
-  const requestStrip =
-    step === 1 && tenant && messagesOn ? (
-      <div className="mx-auto max-w-lg px-4 pt-3">
-        {savedRequest && requestChat.thread && !requestChat.gone ? (
-          <button
-            type="button"
-            onClick={() => setChatOpen("request")}
-            className="flex min-h-[56px] w-full items-center gap-3 rounded-[14px] border border-[var(--color-border)] bg-[var(--color-surface)] px-4 text-left"
-          >
-            <MessageCircle className="h-5 w-5 flex-none" aria-hidden="true" />
-            <span className="flex-1">
-              <span className="block text-[14px] font-bold">O teu pedido de horário</span>
-              <span className="block text-[12px] text-[var(--color-text-secondary)]">
-                {requestChat.thread.status === "open" ? (requestUnread > 0 ? "A barbearia respondeu. Toca para ver." : "À espera de resposta da barbearia.") : "Toca para ver a conversa."}
-              </span>
-            </span>
-            {requestUnread > 0 ? <span aria-label={`${requestUnread} por ler`} className="min-w-[24px] rounded-full bg-[var(--color-primary)] px-2 py-0.5 text-center text-[12px] font-bold text-[var(--color-on-primary)]">{requestUnread}</span> : null}
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setRequestOpen(true)}
-            className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[14px] border border-dashed border-[var(--color-border)] px-4 text-[14px] font-semibold text-[var(--color-text)]"
-          >
-            <MessageCircle className="h-4 w-4" aria-hidden="true" />
-            Não encontras horário? Pede um horário
-          </button>
-        )}
-      </div>
-    ) : null;
+  // Atalho dentro do ecrã inicial: pedir horário, ou voltar ao pedido já feito.
+  const messageEntry =
+    tenant && messagesOn
+      ? savedRequest && requestChat.thread && !requestChat.gone
+        ? {
+            title: "O teu pedido de horário",
+            subtitle: requestChat.thread.status === "open" ? (requestUnread > 0 ? "A barbearia respondeu. Toca para ver." : "À espera de resposta da barbearia.") : "Toca para ver a conversa.",
+            unread: requestUnread,
+            onClick: () => setChatOpen("request"),
+          }
+        : {
+            title: "Pede um horário",
+            subtitle: "Não encontras horário? Diz-nos quando preferes.",
+            unread: 0,
+            onClick: () => setRequestOpen(true),
+          }
+      : undefined;
 
   const inShell = (screen: ReactNode) => (
     <DesktopShell tenant={tenant} step={step}>
       {step !== 6 ? <ShopStatusBanner status={tenant?.shopStatus} /> : null}
-      {requestStrip}
       {screen}
       {messageSheets}
     </DesktopShell>
@@ -613,6 +599,7 @@ export function BookingFlow() {
   if (step === 1) {
     return inShell(
       <ShowcaseHome
+        messageEntry={messageEntry}
         tenant={tenant}
         services={services}
         professionals={professionals}

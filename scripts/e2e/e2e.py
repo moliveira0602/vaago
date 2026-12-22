@@ -803,6 +803,12 @@ def t_pedido_de_horario_proposta_e_aceite(ctx):
 
     customer = ctx().new_page()
     customer.goto(CUSTOMER + "/", wait_until="networkidle")
+    customer.get_by_role("button", name=re.compile("Pede um horário")).wait_for(timeout=10000)
+    customer.screenshot(path="/tmp/e2e-home-cliente.png")  # para inspeção visual: o atalho tem de ficar dentro do ecrã inicial
+    # O atalho tem de caber no ecrã, sem cortes nem a empurrar a página.
+    box = customer.get_by_role("button", name=re.compile("Pede um horário")).bounding_box()
+    vw = customer.evaluate("window.innerWidth")
+    check(box and box["x"] >= 0 and box["x"] + box["width"] <= vw, f"o atalho devia caber no ecrã: {box} (largura {vw})")
     customer.get_by_role("button", name=re.compile("Pede um horário")).click()
     form = customer.get_by_role("form", name="Pedido de horário")
     form.wait_for(timeout=10000)

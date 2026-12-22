@@ -2,11 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Image from "next/image";
-import {
-  ArrowLeft, BatteryFull, Bell, CalendarDays, ChevronRight, Heart,
-  Home, MoreHorizontal, Plus, Scissors, Search, Signal, SlidersHorizontal,
-  UserRound, Wifi,
-} from "lucide-react";
+import { ArrowLeft, BatteryFull, Bell, CalendarDays, ChevronRight, Heart, Home, MoreHorizontal, Plus, Scissors, Search, Signal, SlidersHorizontal, UserRound, Wifi, MessageCircle } from "lucide-react";
 import { motion } from "framer-motion";
 import { BottomSheet, Button, GsapStagger, InstallPrompt, TabTransition } from "@vaggo/ui";
 import { formatCurrency } from "@vaggo/config";
@@ -18,7 +14,16 @@ type Day = { iso: string; weekday: string; dayNum: string; label: string };
 type Screen = "intro" | "home" | "detail";
 const screenOrder: Record<Screen, number> = { intro: 0, home: 1, detail: 2 };
 
+/** Atalho para falar com a barbearia (pedir horário ou continuar a conversa). */
+export interface MessageEntry {
+  title: string;
+  subtitle: string;
+  unread: number;
+  onClick: () => void;
+}
+
 interface ShowcaseHomeProps {
+  messageEntry?: MessageEntry | undefined;
   tenant: TenantPublicProfile;
   services: ServiceItem[];
   professionals: ProfessionalProfile[];
@@ -75,7 +80,7 @@ function StatusBar({ light = false }: { light?: boolean }) {
   );
 }
 
-export function ShowcaseHome({
+export function ShowcaseHome({ messageEntry,
   tenant, services, professionals, days, startAtHome, onEnterHome, lastBookingReference,
   handoffInput, handoffError, redeemingHandoff, onHandoffInput,
   onRedeemHandoff, onRequestPhoneCode, onVerifyPhoneCode, onViewLastBooking, onStart, onReserveSlot,
@@ -267,6 +272,13 @@ export function ShowcaseHome({
           </div>
 
           <div className={styles.homeScroll} ref={homeScrollRef}>
+            {messageEntry ? (
+              <button type="button" className={styles.messageEntry} onClick={messageEntry.onClick}>
+                <span className={styles.messageEntryIcon} aria-hidden="true"><MessageCircle size={17} /></span>
+                <span className={styles.messageEntryText}><strong>{messageEntry.title}</strong><small>{messageEntry.subtitle}</small></span>
+                {messageEntry.unread > 0 ? <span className={styles.messageBadge} aria-label={`${messageEntry.unread} por ler`}>{messageEntry.unread}</span> : null}
+              </button>
+            ) : null}
             <InstallPrompt className="mb-3" storageKey="vaago:install:customer" minVisits={3} title="Torna a próxima marcação ainda mais rápida." description="Adiciona a Vaago ao teu ecrã principal." />
             <div className={styles.promo}>
               <Image src="/images/barber-promo.png" alt="Barbeiro a tratar de um cliente" fill priority sizes="260px" className={styles.promoPhoto} />
