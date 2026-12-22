@@ -241,24 +241,33 @@ export function BusinessApp() {
     if ((tab === "team" || tab === "services" || tab === "hours") && canManageTeam) void loadProfessionals();
   }, [tab, canManageTeam, loadProfessionals]);
 
-  // Atualizações em tempo real via SSE
+  // Atualização automática. O SSE (quando funciona) traz as mudanças de imediato; por baixo há sempre
+  // um refresco periódico e outro ao voltar à app (no telemóvel o SSE cai quando a app vai para segundo plano).
   useEffect(() => {
-    if (!user || isBarber) return;
-    const es = new EventSource("/api/v1/business/events");
-    es.onmessage = () => {
-      void loadDashboard();
-      void loadAgenda();
+    if (!user) return;
+    const refresh = () => {
+      loadDashboard().catch(() => undefined);
+      loadAgenda().catch(() => undefined);
     };
-    return () => es.close();
-  }, [user, isBarber, loadDashboard, loadAgenda]);
-
-  useEffect(() => {
-    if (!user || !isBarber) return;
-    const timer = window.setInterval(() => {
-      void loadDashboard();
-      void loadAgenda();
-    }, 30_000);
-    return () => window.clearInterval(timer);
+    const refreshIfVisible = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    const timer = window.setInterval(refreshIfVisible, 15_000);
+    document.addEventListener("visibilitychange", refreshIfVisible);
+    window.addEventListener("focus", refreshIfVisible);
+    window.addEventListener("online", refreshIfVisible);
+    window.addEventListener("pageshow", refreshIfVisible);
+    // Os barbeiros não têm acesso ao SSE; ficam só com o refresco periódico.
+    const es = isBarber ? null : new EventSource("/api/v1/business/events");
+    if (es) es.onmessage = refresh;
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshIfVisible);
+      window.removeEventListener("focus", refreshIfVisible);
+      window.removeEventListener("online", refreshIfVisible);
+      window.removeEventListener("pageshow", refreshIfVisible);
+      es?.close();
+    };
   }, [user, isBarber, loadDashboard, loadAgenda]);
 
   async function handleLogin(e: React.FormEvent) {
