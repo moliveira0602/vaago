@@ -90,7 +90,7 @@ export function AgendaPanel({ bookings, date, today, timezone, isBarber, busyId,
         </p>
       </div>
 
-      <div ref={stripRef} className="relative -mx-5 flex gap-2 overflow-x-auto px-5 pb-1" role="group" aria-label="Escolher dia">
+      <div ref={stripRef} className="relative -mx-5 flex gap-2 overflow-x-auto overscroll-x-contain px-5 pb-1" role="group" aria-label="Escolher dia">
         {days.map((iso) => {
           const { weekday, day } = dayParts(iso);
           const selected = iso === date;
@@ -123,7 +123,7 @@ export function AgendaPanel({ bookings, date, today, timezone, isBarber, busyId,
             const focus = b.id === focusId;
             const faded = b.status === "cancelled" || b.status === "no_show";
             return (
-              <li key={b.id} className="grid grid-cols-[52px_1fr] gap-3">
+              <li key={b.id} className="grid grid-cols-[52px_minmax(0,1fr)] gap-3">
                 <div className="pt-4 text-right">
                   <p className={`tabular-nums text-[16px] font-bold leading-none ${faded ? "text-[var(--color-text-secondary)]" : ""}`}>{formatTime(b.startsAt, timezone)}</p>
                   <p className="mt-1 tabular-nums text-[11px] text-[var(--color-text-secondary)]">{formatTime(b.endsAt, timezone)}</p>

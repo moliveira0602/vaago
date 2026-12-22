@@ -1,3 +1,10 @@
 @import "tailwindcss";
 @import "@vaggo/design-tokens/tokens.css";
 @source "../../../../packages/ui/src";
+
+/* A página nunca desliza para o lado: só a faixa de datas da agenda tem scroll horizontal. */
+html,
+body {
+  overflow-x: clip;
+  overscroll-behavior-x: none;
+}
