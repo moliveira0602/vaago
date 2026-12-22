@@ -8,7 +8,8 @@
     "dev:admin": "pnpm --filter @vaggo/admin dev",
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
-    "lint": "pnpm -r lint"
+    "lint": "pnpm -r lint",
+    "test:pwa": "node --test scripts/test/*.test.mjs"
   },
   "devDependencies": {
     "typescript": "^5.7.2"

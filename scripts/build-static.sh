@@ -5,6 +5,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 WORK=${WORK:-/tmp/vaggo-static-build}
 OUT=${OUT:-$ROOT/dist-vps}
+BUILD_ID=$(date +%Y%m%d%H%M%S)
 rm -rf "$WORK"; mkdir -p "$WORK" "$OUT"
 rsync -a --exclude node_modules --exclude .next --exclude out --exclude dist-vps --exclude backend \
   --exclude docs --exclude '.env*' --exclude '.credenciais*' "$ROOT/" "$WORK/"
@@ -23,6 +24,9 @@ for app in ${APPS:-business admin customer}; do
   # .htaccess de cada site vive em deploy/vps/htaccess-<app>
   cp "$ROOT/deploy/vps/htaccess-$app" "$WORK/apps/$app/out/.htaccess"
   cp "$ROOT/deploy/vps/api-proxy.php" "$WORK/apps/$app/out/_api.php"
+  # Versão do service worker: muda a cada build e invalida a cache da página offline.
+  perl -pi -e "s/__BUILD_ID__/$BUILD_ID/g" "$WORK/apps/$app/out/sw.js"
+  grep -q "__BUILD_ID__\"" "$WORK/apps/$app/out/sw.js" && { echo "sw.js sem versão"; exit 1; }
   (cd "$WORK/apps/$app/out" && zip -qr "$OUT/vaggo-$app.zip" . -x '*.DS_Store')
   du -sh "$OUT/vaggo-$app.zip" | cut -f1
 done

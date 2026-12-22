@@ -8,7 +8,7 @@ import {
   UserRound, Wifi,
 } from "lucide-react";
 import { motion } from "framer-motion";
-import { BottomSheet, Button, GsapStagger, InstallApp, TabTransition } from "@vaggo/ui";
+import { BottomSheet, Button, GsapStagger, InstallPrompt, TabTransition } from "@vaggo/ui";
 import { formatCurrency } from "@vaggo/config";
 import type { AvailabilitySlot, ProfessionalProfile, ServiceItem, TenantPublicProfile } from "@vaggo/types";
 import { fetchAvailability } from "../lib/api";
@@ -267,7 +267,7 @@ export function ShowcaseHome({
           </div>
 
           <div className={styles.homeScroll} ref={homeScrollRef}>
-            <InstallApp className="mb-3" />
+            <InstallPrompt className="mb-3" storageKey="vaago:install:customer" minVisits={3} title="Torna a próxima marcação ainda mais rápida." description="Adiciona a Vaago ao teu ecrã principal." />
             <div className={styles.promo}>
               <Image src="/images/barber-promo.png" alt="Barbeiro a tratar de um cliente" fill priority sizes="260px" className={styles.promoPhoto} />
               <div className={styles.promoShade} />

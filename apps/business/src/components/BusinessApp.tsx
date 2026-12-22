@@ -24,7 +24,7 @@ import {
   TabTransition,
   CountUp,
   DemoAccess,
-  InstallApp,
+  InstallPrompt,
 } from "@vaggo/ui";
 import { formatCurrency, formatDurationMinutes } from "@vaggo/config";
 import type { AuthUser, BookingStatus } from "@vaggo/types";
@@ -476,7 +476,6 @@ export function BusinessApp() {
             </Button>
           </form>
           <DemoAccess<AuthUser> kind="business" onLoggedIn={setUser} />
-          <InstallApp className="mt-4" title="Adicionar a Gestão ao ecrã" hint="Abre como uma app" />
         </div>
       </main>
     );
@@ -533,7 +532,14 @@ export function BusinessApp() {
       <main className="px-5 pt-5">
       <TabTransition tabKey={tab} order={["home","agenda","customers","services","more","team","hours","reports"].indexOf(tab)} className="space-y-5">
         {notice ? <p role="status" className="rounded-[12px] bg-[var(--color-surface)] p-3 text-[13px] text-[var(--color-success)]">{notice}</p> : null}
-        {tab === "home" ? <InstallApp title="Adicionar a Gestão ao ecrã" hint="Abre como uma app" /> : null}
+        {tab === "home" ? (
+          <InstallPrompt
+            storageKey="vaago:install:business"
+            title="Instala a Vaago Gestão"
+            description="Fica no ecrã principal, como uma app."
+            benefits={["Acesso imediato à agenda", "Abre em ecrã inteiro, sem a barra do navegador", "Ícone no ecrã principal"]}
+          />
+        ) : null}
         {tab === "home" ? (
           <>
             <section className="grid grid-cols-2 gap-3">

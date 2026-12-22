@@ -26,8 +26,9 @@ import {
   GsapStagger,
   StaggerList,
   StaggerItem,
-  InstallApp,
+  InstallPrompt,
   TabTransition,
+  useOnline,
 } from "@vaggo/ui";
 import { formatCurrency, formatDurationMinutes } from "@vaggo/config";
 import { ReviewCard } from "./ReviewCard";
@@ -145,6 +146,7 @@ export function BookingFlow() {
   const [submitting, setSubmitting] = useState(false);
 
   // Confirmação (Ecrã 06)
+  const online = useOnline();
   const [confirmed, setConfirmed] = useState<BookingCreatedResponse | null>(null);
   const [confirmedServiceNames, setConfirmedServiceNames] = useState<string[]>([]);
   const [handoffInput, setHandoffInput] = useState("");
@@ -296,6 +298,10 @@ export function BookingFlow() {
     e.preventDefault();
     if (!selectedSlot) return;
     setFormError(null);
+    if (!navigator.onLine) {
+      setFormError("Sem ligação à internet. Volta a tentar quando tiveres rede: só confirmamos horários com o servidor.");
+      return;
+    }
 
     const parsed = createBookingSchema.safeParse({
       serviceIds: selectedServiceIds,
@@ -576,7 +582,14 @@ export function BookingFlow() {
         {confirmed.status === "completed" ? (
           <ReviewCard referenceCode={confirmed.referenceCode} token={confirmed.accessToken} existing={confirmed.review} />
         ) : null}
-        <InstallApp className="mt-5" />
+        {!cancelledDone ? (
+          <InstallPrompt
+            className="mt-5"
+            storageKey="vaago:install:customer"
+            title="Torna a próxima marcação ainda mais rápida."
+            description="Adiciona a Vaago ao teu ecrã principal."
+          />
+        ) : null}
         <p className="mt-6 flex items-center justify-center gap-2 text-[12px] text-[var(--color-text-secondary)]">
           Marcação feita com <VaagoLogo height={16} />
         </p>
@@ -959,7 +972,7 @@ export function BookingFlow() {
             ) : null}
 
             <div className="sticky bottom-0 -mx-5 border-t border-[var(--color-border)] bg-[var(--color-surface)]/95 px-5 pb-[max(14px,env(safe-area-inset-bottom))] pt-3 backdrop-blur-md">
-              <Button type="submit" fullWidth size="lg" isLoading={submitting}>
+              <Button type="submit" fullWidth size="lg" isLoading={submitting} disabled={!online}>
                 Confirmar marcação · {formatCurrency(totalPriceCents, currency)}
               </Button>
               <p className="mt-2 text-center text-[12px] text-[var(--color-text-secondary)]">
