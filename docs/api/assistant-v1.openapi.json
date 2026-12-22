@@ -1,0 +1,1694 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Vaago · API do assistente (Emma)",
+    "version": "1.0.0",
+    "summary": "Contrato versionado para a futura integração da assistente Emma. NÃO está implementado.",
+    "description": "**Estado: contrato em rascunho, sem implementação.** Nenhuma destas rotas existe no servidor. Este ficheiro fixa o desenho para que a integração futura não improvise regras.\n\nPrincípios:\n1. **O backend da Vaago decide sempre.** Disponibilidade, prazos de cancelamento, limites do plano e conflitos são validados no servidor, no momento de gravar. O assistente nunca é fonte de verdade.\n2. **Propor, confirmar, gravar.** Uma marcação só nasce depois de o cliente confirmar um resumo concreto (`booking-proposals` e depois `bookings`).\n3. **Identidade antes de dados.** Ver, cancelar ou reagendar marcações exige verificar o telemóvel por código SMS. Sem isso, o assistente só vê o catálogo e a disponibilidade.\n4. **Idempotência.** Toda a escrita exige `Idempotency-Key`: repetir o pedido nunca duplica uma marcação.\n5. **Escalar para uma pessoa** sempre que o pedido não for rotina (`handoffs`).\n6. **Mínimo de dados pessoais.** Respostas sem sessão de cliente nunca contêm dados de clientes.\n\nIdioma: as mensagens do servidor vêm em português de Portugal; cada erro traz também um `code` estável para o assistente traduzir. Versão: o caminho leva a versão maior (`/assistant/v1`). Dentro de uma versão só há alterações aditivas; uma rota a retirar anuncia-se com os cabeçalhos `Deprecation` e `Sunset` com, no mínimo, 6 meses de antecedência.",
+    "contact": {
+      "name": "Vaago"
+    },
+    "x-contract-status": "draft-not-implemented",
+    "x-go-live-requirements": [
+      "Funcionalidade `assistant_api` definida em `plan_features`/entitlements e desligada por defeito; só é ativada por barbearia.",
+      "Chaves de integração geridas no Superadmin: criar, revogar e rodar; guardadas só como hash; uma chave pertence a uma única barbearia.",
+      "Tabela de propostas de marcação com validade curta e resumo assinado (digest).",
+      "Tabela de chaves de idempotência por chave de integração, com o resultado guardado durante 24 h.",
+      "Sessões de cliente de curta duração (máx. 15 min), com âmbito, ligadas ao telemóvel verificado.",
+      "Contrato de tratamento de dados (artigo 28.º do RGPD) com o fornecedor do modelo de IA, e base legal e aviso ao cliente de que fala com uma assistente automática.",
+      "Registo de auditoria de cada ação do assistente, sem dados pessoais em claro nos logs (telemóvel mascarado).",
+      "Limites de pedidos por chave, por telemóvel e por IP, e custo controlado do SMS de verificação.",
+      "Testes de integração das regras (conflito de horário, prazo de cancelamento, versão, plano) e de isolamento entre barbearias."
+    ]
+  },
+  "servers": [
+    {
+      "url": "https://{shop}.vaago.online/assistant/v1",
+      "description": "Cada barbearia no seu subdomínio (a chave de integração só serve essa barbearia).",
+      "variables": {
+        "shop": {
+          "default": "exemplo",
+          "description": "Identificador da barbearia."
+        }
+      }
+    }
+  ],
+  "tags": [
+    {
+      "name": "Catálogo",
+      "description": "Informação pública da barbearia. Sem dados de clientes."
+    },
+    {
+      "name": "Marcação",
+      "description": "Propor, confirmar e gravar uma marcação."
+    },
+    {
+      "name": "Identidade",
+      "description": "Verificação do telemóvel do cliente."
+    },
+    {
+      "name": "Gestão de marcações",
+      "description": "Ver, cancelar e reagendar. Exige sessão de cliente verificada."
+    },
+    {
+      "name": "Atendimento humano",
+      "description": "Encaminhar para uma pessoa."
+    }
+  ],
+  "security": [
+    {
+      "integrationKey": []
+    }
+  ],
+  "paths": {
+    "/shop": {
+      "get": {
+        "operationId": "getShop",
+        "summary": "Perfil e regras da barbearia",
+        "description": "Nome, morada, horário de funcionamento, contactos e política de cancelamento. É o que a Emma pode dizer sobre a barbearia.",
+        "tags": [
+          "Catálogo"
+        ],
+        "security": [
+          {
+            "integrationKey": []
+          }
+        ],
+        "x-implementation-status": "reuses-existing-logic",
+        "x-backend-reference": [
+          "tenants.PublicProfileHandler",
+          "tenant_settings",
+          "cancellation_notice_hours"
+        ],
+        "responses": {
+          "200": {
+            "description": "Perfil da barbearia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Shop"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/services": {
+      "get": {
+        "operationId": "listServices",
+        "summary": "Serviços e preços",
+        "description": "Serviços ativos, com duração e preço. Os preços são sempre os do servidor.",
+        "tags": [
+          "Catálogo"
+        ],
+        "security": [
+          {
+            "integrationKey": []
+          }
+        ],
+        "x-implementation-status": "reuses-existing-logic",
+        "x-backend-reference": [
+          "catalog.ListPublicServices"
+        ],
+        "responses": {
+          "200": {
+            "description": "Serviços ativos.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "services"
+                  ],
+                  "properties": {
+                    "services": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Service"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/professionals": {
+      "get": {
+        "operationId": "listProfessionals",
+        "summary": "Profissionais",
+        "description": "Profissionais ativos. Sem contactos pessoais.",
+        "tags": [
+          "Catálogo"
+        ],
+        "security": [
+          {
+            "integrationKey": []
+          }
+        ],
+        "x-implementation-status": "reuses-existing-logic",
+        "x-backend-reference": [
+          "catalog.ListPublicProfessionals"
+        ],
+        "responses": {
+          "200": {
+            "description": "Profissionais ativos.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "professionals"
+                  ],
+                  "properties": {
+                    "professionals": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Professional"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/availability": {
+      "get": {
+        "operationId": "getAvailability",
+        "summary": "Horários livres de um dia",
+        "description": "Horários realmente livres, calculados no momento do pedido, com buffers e folgas. **Não é uma reserva:** o horário pode deixar de estar livre até à confirmação. Não cachear.",
+        "tags": [
+          "Catálogo"
+        ],
+        "security": [
+          {
+            "integrationKey": []
+          }
+        ],
+        "x-implementation-status": "reuses-existing-logic",
+        "x-backend-reference": [
+          "bookings.GetPublicAvailability",
+          "availability.GetDayAvailability"
+        ],
+        "parameters": [
+          {
+            "name": "date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Dia no fuso da barbearia (AAAA-MM-DD)."
+          },
+          {
+            "name": "serviceIds",
+            "in": "query",
+            "required": true,
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "minItems": 1,
+              "maxItems": 5
+            },
+            "description": "Um ou mais serviços, separados por vírgulas."
+          },
+          {
+            "name": "professionalId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Omitir para «qualquer profissional»."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Horários livres.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Availability"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/booking-proposals": {
+      "post": {
+        "operationId": "createBookingProposal",
+        "summary": "Propor uma marcação (não grava)",
+        "description": "Valida serviço, profissional, horário, regras e plano e devolve um **resumo** para o cliente confirmar. Não cria marcação nem reserva o horário. A proposta expira em 5 minutos.",
+        "tags": [
+          "Marcação"
+        ],
+        "security": [
+          {
+            "integrationKey": []
+          }
+        ],
+        "x-implementation-status": "new",
+        "x-backend-reference": [
+          "bookings.Service.CreateBooking (a mesma validação, sem gravar)",
+          "tabela nova: assistant_proposals"
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BookingProposalRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Proposta com o resumo a mostrar ao cliente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingProposal"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/SlotUnavailable"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/bookings": {
+      "get": {
+        "operationId": "listCustomerBookings",
+        "summary": "Marcações do cliente verificado",
+        "description": "Marcações futuras e recentes (até 20) do telemóvel verificado. Nunca devolve marcações de outras pessoas.",
+        "tags": [
+          "Gestão de marcações"
+        ],
+        "security": [
+          {
+            "integrationKey": [],
+            "customerSession": []
+          }
+        ],
+        "x-implementation-status": "new",
+        "x-backend-reference": [
+          "bookings (por customer_id da sessão)"
+        ],
+        "responses": {
+          "200": {
+            "description": "Marcações do cliente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "bookings"
+                  ],
+                  "properties": {
+                    "bookings": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Booking"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createBooking",
+        "summary": "Gravar a marcação confirmada pelo cliente",
+        "description": "A confirmação é do cliente, não do assistente: `confirmation` regista que o cliente viu o resumo e disse que sim. O backend não confia nela sozinha: revalida disponibilidade, regras e plano no momento de gravar. Se a barbearia exige aprovação, a marcação fica `pending` e o cliente só é notificado quando a barbearia aceitar.",
+        "tags": [
+          "Marcação"
+        ],
+        "security": [
+          {
+            "integrationKey": []
+          }
+        ],
+        "x-implementation-status": "reuses-existing-logic",
+        "x-backend-reference": [
+          "bookings.Service.CreateBooking",
+          "bookings.Service.Accept (aprovação)"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateBookingRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Marcação criada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Booking"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/SlotUnavailable"
+          },
+          "410": {
+            "$ref": "#/components/responses/ProposalExpired"
+          },
+          "422": {
+            "$ref": "#/components/responses/ConfirmationInvalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/identity/challenges": {
+      "post": {
+        "operationId": "createIdentityChallenge",
+        "summary": "Enviar código SMS de verificação",
+        "description": "Pede o envio de um código de 6 dígitos ao telemóvel. A resposta é **igual** exista ou não uma marcação para esse número, para não revelar quem é cliente. O código vale 10 minutos e tem 5 tentativas.",
+        "tags": [
+          "Identidade"
+        ],
+        "security": [
+          {
+            "integrationKey": []
+          }
+        ],
+        "x-implementation-status": "reuses-existing-logic",
+        "x-backend-reference": [
+          "recovery.RequestHandler",
+          "phone_recovery_codes"
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdentityChallengeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Pedido aceite.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityChallenge"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/identity/verifications": {
+      "post": {
+        "operationId": "verifyIdentity",
+        "summary": "Validar o código e abrir a sessão do cliente",
+        "description": "Troca o código SMS por uma **sessão de cliente** de curta duração (máx. 15 min) com âmbito limitado.",
+        "tags": [
+          "Identidade"
+        ],
+        "security": [
+          {
+            "integrationKey": []
+          }
+        ],
+        "x-implementation-status": "reuses-existing-logic",
+        "x-backend-reference": [
+          "recovery.VerifyHandler"
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdentityVerifyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Sessão do cliente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerSession"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/bookings/{bookingId}": {
+      "get": {
+        "operationId": "getBooking",
+        "summary": "Detalhe de uma marcação do cliente verificado",
+        "description": "Só devolve marcações do cliente da sessão; outra marcação responde 404.",
+        "tags": [
+          "Gestão de marcações"
+        ],
+        "security": [
+          {
+            "integrationKey": [],
+            "customerSession": []
+          }
+        ],
+        "x-implementation-status": "new",
+        "x-backend-reference": [
+          "bookings.GetPublicBooking (por sessão em vez de token de marcação)"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/BookingId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Marcação.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Booking"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/bookings/{bookingId}/cancel": {
+      "post": {
+        "operationId": "cancelBooking",
+        "summary": "Cancelar uma marcação",
+        "description": "A confirmação é do cliente, não do assistente: `confirmation` regista que o cliente viu o resumo e disse que sim. O backend não confia nela sozinha: revalida disponibilidade, regras e plano no momento de gravar. O servidor aplica o prazo de cancelamento da barbearia.",
+        "tags": [
+          "Gestão de marcações"
+        ],
+        "security": [
+          {
+            "integrationKey": [],
+            "customerSession": []
+          }
+        ],
+        "x-implementation-status": "reuses-existing-logic",
+        "x-backend-reference": [
+          "bookings.CancelPublicBooking"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/BookingId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelBookingRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Marcação cancelada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Booking"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/CancellationNotAllowed"
+          },
+          "422": {
+            "$ref": "#/components/responses/ConfirmationInvalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/bookings/{bookingId}/reschedule": {
+      "post": {
+        "operationId": "rescheduleBooking",
+        "summary": "Reagendar uma marcação",
+        "description": "A confirmação é do cliente, não do assistente: `confirmation` regista que o cliente viu o resumo e disse que sim. O backend não confia nela sozinha: revalida disponibilidade, regras e plano no momento de gravar. `expectedVersion` impede reagendar sobre uma marcação que mudou entretanto.",
+        "tags": [
+          "Gestão de marcações"
+        ],
+        "security": [
+          {
+            "integrationKey": [],
+            "customerSession": []
+          }
+        ],
+        "x-implementation-status": "reuses-existing-logic",
+        "x-backend-reference": [
+          "bookings.ReschedulePublicBooking"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/BookingId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RescheduleBookingRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Marcação reagendada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Booking"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/SlotUnavailable"
+          },
+          "422": {
+            "$ref": "#/components/responses/ConfirmationInvalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/handoffs": {
+      "post": {
+        "operationId": "createHandoff",
+        "summary": "Encaminhar para uma pessoa",
+        "description": "Pede à equipa da barbearia que continue o atendimento. A equipa recebe aviso (push e e-mail). O resumo tem de ser factual e curto, **sem dados de saúde nem outras categorias especiais**.",
+        "tags": [
+          "Atendimento humano"
+        ],
+        "security": [
+          {
+            "integrationKey": []
+          }
+        ],
+        "x-implementation-status": "new",
+        "x-backend-reference": [
+          "staffnotify (novo tipo de evento)",
+          "tabela nova: assistant_handoffs"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandoffRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Pedido registado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandoffTicket"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "integrationKey": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "vaago_asst_<aleatório>",
+        "description": "Chave de integração de **uma** barbearia, criada no Superadmin. Guardada só como hash, revogável e rotativa. Nunca vai para o browser."
+      },
+      "customerSession": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Customer-Session",
+        "description": "Sessão de cliente devolvida por `/identity/verifications`, enviada em conjunto com a chave de integração (que vai em `Authorization`). Vale no máximo 15 minutos."
+      }
+    },
+    "parameters": {
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "description": "Identificador único do pedido (UUID v4 recomendado). Repetir o mesmo pedido com a mesma chave devolve o resultado original durante 24 h. A mesma chave com um corpo diferente responde 422."
+      },
+      "BookingId": {
+        "name": "bookingId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    },
+    "responses": {
+      "Unauthorized": {
+        "description": "Chave de integração em falta, inválida ou revogada.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "type": "about:blank",
+              "title": "Chave de integração em falta, inválida ou revogada.",
+              "status": 0,
+              "code": "unauthorized"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Sem permissão: assistente desligado nesta barbearia, plano sem esta funcionalidade ou sessão de cliente em falta.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "type": "about:blank",
+              "title": "Sem permissão: assistente desligado nesta barbearia, plano sem esta funcionalidade ou sessão de cliente em falta.",
+              "status": 0,
+              "code": "forbidden"
+            }
+          }
+        }
+      },
+      "RateLimited": {
+        "description": "Demasiados pedidos.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "type": "about:blank",
+              "title": "Demasiados pedidos.",
+              "status": 0,
+              "code": "rate_limited"
+            }
+          }
+        },
+        "headers": {
+          "Retry-After": {
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Segundos até poder tentar outra vez."
+          }
+        }
+      },
+      "ValidationFailed": {
+        "description": "Pedido inválido.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "type": "about:blank",
+              "title": "Pedido inválido.",
+              "status": 0,
+              "code": "validation_failed"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "Não encontrado (ou não pertence ao cliente verificado).",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "type": "about:blank",
+              "title": "Não encontrado (ou não pertence ao cliente verificado).",
+              "status": 0,
+              "code": "not_found"
+            }
+          }
+        }
+      },
+      "SlotUnavailable": {
+        "description": "O horário já não está livre. Traz alternativas próximas, calculadas no servidor.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "alternatives": {
+                      "type": "array",
+                      "maxItems": 5,
+                      "items": {
+                        "$ref": "#/components/schemas/Slot"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "ProposalExpired": {
+        "description": "A proposta expirou. Peça uma nova.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "type": "about:blank",
+              "title": "A proposta expirou. Peça uma nova.",
+              "status": 0,
+              "code": "proposal_expired"
+            }
+          }
+        }
+      },
+      "ConfirmationInvalid": {
+        "description": "A confirmação não corresponde ao resumo mostrado ao cliente (digest diferente) ou a chave de idempotência foi reutilizada com outro corpo.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "type": "about:blank",
+              "title": "A confirmação não corresponde ao resumo mostrado ao cliente (digest diferente) ou a chave de idempotência foi reutilizada com outro corpo.",
+              "status": 0,
+              "code": "confirmation_invalid"
+            }
+          }
+        }
+      },
+      "IdentityFailed": {
+        "description": "Código inválido, expirado ou com demasiadas tentativas.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "type": "about:blank",
+              "title": "Código inválido, expirado ou com demasiadas tentativas.",
+              "status": 0,
+              "code": "identity_failed"
+            }
+          }
+        }
+      },
+      "CancellationNotAllowed": {
+        "description": "O prazo de cancelamento terminou ou a marcação já não pode ser cancelada.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "type": "about:blank",
+              "title": "O prazo de cancelamento terminou ou a marcação já não pode ser cancelada.",
+              "status": 0,
+              "code": "cancellation_window_closed"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Problem": {
+        "type": "object",
+        "required": [
+          "title",
+          "status",
+          "code"
+        ],
+        "description": "RFC 9457 (application/problem+json) com um `code` estável.",
+        "properties": {
+          "type": {
+            "type": "string",
+            "default": "about:blank"
+          },
+          "title": {
+            "type": "string",
+            "description": "Mensagem em português de Portugal."
+          },
+          "status": {
+            "type": "integer"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "validation_failed",
+              "unauthorized",
+              "forbidden",
+              "assistant_disabled",
+              "plan_not_included",
+              "rate_limited",
+              "not_found",
+              "slot_unavailable",
+              "proposal_expired",
+              "confirmation_invalid",
+              "identity_failed",
+              "too_many_attempts",
+              "cancellation_window_closed",
+              "invalid_transition",
+              "version_conflict"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string",
+            "description": "Para suporte. Não contém dados pessoais."
+          }
+        }
+      },
+      "Money": {
+        "type": "object",
+        "required": [
+          "cents",
+          "currency"
+        ],
+        "properties": {
+          "cents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "currency": {
+            "type": "string",
+            "const": "EUR"
+          }
+        }
+      },
+      "Service": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "durationMinutes",
+          "price"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "durationMinutes": {
+            "type": "integer"
+          },
+          "price": {
+            "$ref": "#/components/schemas/Money"
+          }
+        }
+      },
+      "Professional": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "specialty": {
+            "type": "string"
+          }
+        }
+      },
+      "Slot": {
+        "type": "object",
+        "required": [
+          "startsAt",
+          "endsAt",
+          "professionalId"
+        ],
+        "properties": {
+          "startsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "professionalId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "professionalName": {
+            "type": "string"
+          }
+        }
+      },
+      "Availability": {
+        "type": "object",
+        "required": [
+          "date",
+          "timezone",
+          "slots"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "timezone": {
+            "type": "string",
+            "examples": [
+              "Europe/Lisbon"
+            ]
+          },
+          "slots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Slot"
+            }
+          },
+          "computedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Quando foi calculado. Não reutilizar passado pouco tempo."
+          }
+        }
+      },
+      "Shop": {
+        "type": "object",
+        "required": [
+          "name",
+          "timezone",
+          "policies"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "openingHours": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "weekday",
+                "opens",
+                "closes"
+              ],
+              "properties": {
+                "weekday": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 7,
+                  "description": "1 = segunda."
+                },
+                "opens": {
+                  "type": "string",
+                  "pattern": "^\\d{2}:\\d{2}$"
+                },
+                "closes": {
+                  "type": "string",
+                  "pattern": "^\\d{2}:\\d{2}$"
+                }
+              }
+            }
+          },
+          "policies": {
+            "type": "object",
+            "required": [
+              "cancellationNoticeHours",
+              "requiresApproval"
+            ],
+            "properties": {
+              "cancellationNoticeHours": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "cancellationPolicyText": {
+                "type": "string"
+              },
+              "requiresApproval": {
+                "type": "boolean",
+                "description": "Se verdadeiro, a marcação fica pendente até a barbearia aceitar."
+              }
+            }
+          }
+        }
+      },
+      "CustomerContact": {
+        "type": "object",
+        "required": [
+          "name",
+          "phone"
+        ],
+        "description": "Dados mínimos para marcar. Só os que a marcação exige.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 120
+          },
+          "phone": {
+            "type": "string",
+            "pattern": "^\\+[1-9]\\d{7,14}$",
+            "description": "E.164, p. ex. +351912345678."
+          },
+          "email": {
+            "type": "string",
+            "format": "email"
+          }
+        }
+      },
+      "BookingProposalRequest": {
+        "type": "object",
+        "required": [
+          "serviceIds",
+          "startsAt",
+          "customer"
+        ],
+        "properties": {
+          "serviceIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "minItems": 1,
+            "maxItems": 5
+          },
+          "professionalId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Omitir para «qualquer profissional»."
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "customer": {
+            "$ref": "#/components/schemas/CustomerContact"
+          }
+        }
+      },
+      "BookingProposal": {
+        "type": "object",
+        "required": [
+          "proposalId",
+          "digest",
+          "expiresAt",
+          "summary"
+        ],
+        "properties": {
+          "proposalId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "digest": {
+            "type": "string",
+            "description": "Resumo criptográfico do conteúdo da proposta. Tem de ser devolvido na confirmação."
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "summary": {
+            "type": "object",
+            "required": [
+              "startsAt",
+              "endsAt",
+              "services",
+              "professionalName",
+              "total"
+            ],
+            "properties": {
+              "startsAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "endsAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "professionalName": {
+                "type": "string"
+              },
+              "services": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Service"
+                }
+              },
+              "total": {
+                "$ref": "#/components/schemas/Money"
+              },
+              "requiresApproval": {
+                "type": "boolean"
+              },
+              "cancellationPolicyText": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "Confirmation": {
+        "type": "object",
+        "required": [
+          "digest",
+          "confirmedAt",
+          "channel"
+        ],
+        "description": "Prova de que o cliente viu o resumo e confirmou.",
+        "properties": {
+          "digest": {
+            "type": "string",
+            "description": "O `digest` da proposta (marcação) ou da marcação atual (cancelar/reagendar)."
+          },
+          "confirmedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "channel": {
+            "type": "string",
+            "enum": [
+              "chat",
+              "voice",
+              "whatsapp",
+              "other"
+            ]
+          }
+        }
+      },
+      "CreateBookingRequest": {
+        "type": "object",
+        "required": [
+          "proposalId",
+          "confirmation"
+        ],
+        "properties": {
+          "proposalId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "confirmation": {
+            "$ref": "#/components/schemas/Confirmation"
+          },
+          "marketingOptIn": {
+            "type": "boolean",
+            "default": false,
+            "description": "Só `true` se o cliente o disse expressamente. Nunca por omissão."
+          }
+        }
+      },
+      "Booking": {
+        "type": "object",
+        "required": [
+          "id",
+          "referenceCode",
+          "status",
+          "version",
+          "startsAt",
+          "endsAt",
+          "professionalName",
+          "services",
+          "total",
+          "digest"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "referenceCode": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "confirmed",
+              "checked_in",
+              "in_progress",
+              "completed",
+              "cancelled",
+              "no_show"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "professionalId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "professionalName": {
+            "type": "string"
+          },
+          "services": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Service"
+            }
+          },
+          "total": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "digest": {
+            "type": "string",
+            "description": "Resumo do estado atual, para a confirmação de cancelar ou reagendar."
+          },
+          "canCancel": {
+            "type": "boolean"
+          },
+          "canReschedule": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CancelBookingRequest": {
+        "type": "object",
+        "required": [
+          "confirmation"
+        ],
+        "properties": {
+          "confirmation": {
+            "$ref": "#/components/schemas/Confirmation"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 300
+          }
+        }
+      },
+      "RescheduleBookingRequest": {
+        "type": "object",
+        "required": [
+          "startsAt",
+          "expectedVersion",
+          "confirmation"
+        ],
+        "properties": {
+          "startsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "professionalId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "confirmation": {
+            "$ref": "#/components/schemas/Confirmation"
+          }
+        }
+      },
+      "IdentityChallengeRequest": {
+        "type": "object",
+        "required": [
+          "phone"
+        ],
+        "properties": {
+          "phone": {
+            "type": "string",
+            "pattern": "^\\+[1-9]\\d{7,14}$"
+          }
+        }
+      },
+      "IdentityChallenge": {
+        "type": "object",
+        "required": [
+          "challengeId",
+          "expiresInMinutes"
+        ],
+        "properties": {
+          "challengeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expiresInMinutes": {
+            "type": "integer",
+            "const": 10
+          }
+        }
+      },
+      "IdentityVerifyRequest": {
+        "type": "object",
+        "required": [
+          "challengeId",
+          "code"
+        ],
+        "properties": {
+          "challengeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "code": {
+            "type": "string",
+            "pattern": "^\\d{6}$"
+          }
+        }
+      },
+      "CustomerSession": {
+        "type": "object",
+        "required": [
+          "token",
+          "expiresInSeconds",
+          "scopes"
+        ],
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "expiresInSeconds": {
+            "type": "integer",
+            "maximum": 900
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "bookings:read",
+                "bookings:cancel",
+                "bookings:reschedule"
+              ]
+            }
+          }
+        }
+      },
+      "HandoffRequest": {
+        "type": "object",
+        "required": [
+          "reason",
+          "summary"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "complex_request",
+              "complaint",
+              "payment",
+              "health_or_allergy",
+              "customer_requested_human",
+              "other"
+            ]
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "Factual e curto. Sem dados de saúde, religião, orientação ou outras categorias especiais."
+          },
+          "bookingId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "contact": {
+            "type": "object",
+            "properties": {
+              "channel": {
+                "type": "string",
+                "enum": [
+                  "phone",
+                  "email",
+                  "none"
+                ]
+              },
+              "value": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "HandoffTicket": {
+        "type": "object",
+        "required": [
+          "handoffId"
+        ],
+        "properties": {
+          "handoffId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedReplyWithin": {
+            "type": "string",
+            "description": "Texto para o cliente, p. ex. «a barbearia responde durante o horário de funcionamento»."
+          }
+        }
+      }
+    }
+  }
+}
