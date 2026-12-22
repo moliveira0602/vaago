@@ -25,6 +25,7 @@ import (
 	"github.com/vaggo/backend/internal/config"
 	"github.com/vaggo/backend/internal/database"
 	"github.com/vaggo/backend/internal/entitlements"
+	"github.com/vaggo/backend/internal/httpmw"
 	"github.com/vaggo/backend/internal/mailer"
 	"github.com/vaggo/backend/internal/onboarding"
 	"github.com/vaggo/backend/internal/publicpage"
@@ -108,7 +109,8 @@ func main() {
 		r.Use(middleware.RealIP)
 	}
 	r.Use(middleware.Recoverer)
-	r.Use(middleware.Timeout(30 * time.Second))
+	// 30 s por pedido, exceto o stream SSE da gestão (ligação longa por natureza; tem heartbeat e fecha no encerramento).
+	r.Use(httpmw.Timeout(30*time.Second, "/business/events"))
 	r.Use(security.SecurityHeadersMiddleware)
 	r.Use(corsMiddleware(cfg.CORSAllowedOrigins))
 
@@ -271,6 +273,8 @@ func main() {
 
 	<-ctx.Done()
 	logger.Info("a encerrar API Go...")
+	// Os streams SSE nunca ficam inativos: fechá-los primeiro deixa o Shutdown terminar logo, em vez de esperar pelo limite.
+	sseBroker.Close()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(shutdownCtx)

@@ -20,13 +20,19 @@ import (
 )
 
 type SSEBroker struct {
-	mu      sync.RWMutex
-	clients map[uuid.UUID]map[chan string]struct{}
+	mu        sync.RWMutex
+	clients   map[uuid.UUID]map[chan string]struct{}
+	done      chan struct{}
+	closeOnce sync.Once
 }
 
 func NewSSEBroker() *SSEBroker {
-	return &SSEBroker{clients: make(map[uuid.UUID]map[chan string]struct{})}
+	return &SSEBroker{clients: make(map[uuid.UUID]map[chan string]struct{}), done: make(chan struct{})}
 }
+
+// Close termina todos os streams abertos. Chama-se ao começar o encerramento do servidor: sem isto,
+// as ligações SSE (que nunca ficam inativas) seguram o processo até ao limite do Shutdown.
+func (b *SSEBroker) Close() { b.closeOnce.Do(func() { close(b.done) }) }
 
 func (b *SSEBroker) Subscribe(tenantID uuid.UUID) chan string {
 	ch := make(chan string, 16)
@@ -447,6 +453,10 @@ func (h *Handler) CustomersHandler() http.HandlerFunc {
 	}
 }
 
+// sseHeartbeat é o intervalo entre comentários de "ainda estou aqui". Mantém a ligação viva através de
+// proxies com limite de inatividade e deixa o cliente perceber depressa que o servidor deixou de responder.
+const sseHeartbeat = 15 * time.Second
+
 func (h *Handler) SSEHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		scope, ok := resolveAuthorizedTenant(r)
@@ -458,33 +468,49 @@ func (h *Handler) SSEHandler() http.HandlerFunc {
 			http.Error(w, `{"error":"streaming indisponível para barbeiros"}`, http.StatusForbidden)
 			return
 		}
-		flusher, ok := w.(http.Flusher)
-		if !ok {
-			http.Error(w, "streaming não suportado", http.StatusInternalServerError)
-			return
-		}
-
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("Cache-Control", "no-cache")
-		w.Header().Set("Connection", "keep-alive")
-
 		ch := h.broker.Subscribe(scope.tenantID)
 		defer h.broker.Unsubscribe(scope.tenantID, ch)
+		streamEvents(w, r, ch, h.broker.done, sseHeartbeat)
+	}
+}
 
-		_, _ = fmt.Fprintf(w, "data: {\"type\":\"connected\"}\n\n")
-		flusher.Flush()
+// streamEvents escreve o stream SSE até o cliente sair, o servidor encerrar (done) ou o canal fechar.
+func streamEvents(w http.ResponseWriter, r *http.Request, ch <-chan string, done <-chan struct{}, heartbeat time.Duration) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming não suportado", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache, no-transform")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
 
-		for {
-			select {
-			case <-r.Context().Done():
+	// retry: o browser volta a ligar 5 s depois de uma quebra (o valor por defeito varia entre browsers).
+	_, _ = fmt.Fprint(w, "retry: 5000\ndata: {\"type\":\"connected\"}\n\n")
+	flusher.Flush()
+
+	ticker := time.NewTicker(heartbeat)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-done:
+			return
+		case <-ticker.C:
+			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
 				return
-			case msg, open := <-ch:
-				if !open {
-					return
-				}
-				_, _ = fmt.Fprintf(w, "data: %s\n\n", msg)
-				flusher.Flush()
 			}
+			flusher.Flush()
+		case msg, open := <-ch:
+			if !open {
+				return
+			}
+			if _, err := fmt.Fprintf(w, "data: %s\n\n", msg); err != nil {
+				return
+			}
+			flusher.Flush()
 		}
 	}
 }

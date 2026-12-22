@@ -9,7 +9,8 @@
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "lint": "pnpm -r lint",
-    "test:pwa": "node --test scripts/test/*.test.mjs"
+    "test:pwa": "node --test scripts/test/*.test.mjs",
+    "test:e2e": "scripts/e2e/run.sh"
   },
   "devDependencies": {
     "typescript": "^5.7.2"

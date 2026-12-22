@@ -47,13 +47,39 @@ fi
 if [[ $what == api || $what == all ]]; then
   GO=${GO:-go}
   mkdir -p "$ROOT/dist-vps/bin"
+  # Sem Go local, compila com Docker (golang:1.24); com Go, usa-o.
+  build_bin() {
+    if command -v "$GO" >/dev/null 2>&1; then
+      (cd "$ROOT/backend" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 "$GO" build -ldflags="-s -w" -o "$ROOT/dist-vps/bin/$1" "./cmd/$1")
+    elif command -v docker >/dev/null 2>&1; then
+      docker run --rm -v "$ROOT/backend":/src -v "$ROOT/dist-vps/bin":/out -w /src -e CGO_ENABLED=0 -e GOOS=linux -e GOARCH=amd64 \
+        golang:1.24 go build -ldflags="-s -w" -o "/out/$1" "./cmd/$1"
+    else
+      echo "É preciso Go (GO=...) ou Docker para compilar a API." >&2; exit 1
+    fi
+  }
   for c in api worker migrate bootstrap; do
-    (cd "$ROOT/backend" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 "$GO" build -ldflags="-s -w" -o "$ROOT/dist-vps/bin/$c" "./cmd/$c")
+    build_bin "$c"
     "${SCP[@]}" "$ROOT/dist-vps/bin/$c" "$HOST:vaggo/bin/$c.new"
   done
+  # Reinício sem janela morta: espera que o processo antigo saia (o supervisor só arranca um novo quando
+  # já não há nenhum) e só dá o deploy por feito quando a API responde. Falha alto se não responder.
   "${SSH[@]}" 'V=$HOME/vaggo; cd $V/bin; for c in api worker migrate bootstrap; do chmod 700 $c.new; mv -f $c.new $c; done
     set -a; . $V/.env; set +a; $V/bin/migrate
-    pkill -u $(id -u) -x api; pkill -u $(id -u) -x worker; sleep 1
+    started=$(date +%s)
+    pkill -u $(id -u) -x api; pkill -u $(id -u) -x worker
+    for i in $(seq 1 40); do
+      pgrep -u $(id -u) -x api >/dev/null || pgrep -u $(id -u) -x worker >/dev/null || break
+      sleep 0.5
+    done
+    if pgrep -u $(id -u) -x api >/dev/null || pgrep -u $(id -u) -x worker >/dev/null; then
+      echo "os processos antigos não saíram em 20 s; a forçar" >&2
+      pkill -9 -u $(id -u) -x api; pkill -9 -u $(id -u) -x worker; sleep 1
+    fi
     setsid $V/bin/supervise.sh </dev/null >/dev/null 2>&1 &
-    sleep 8; curl -s -m5 localhost:8480/readyz; echo'
+    for i in $(seq 1 60); do
+      if curl -sf -m3 localhost:8480/readyz >/dev/null; then echo "API pronta em $(( $(date +%s) - started )) s"; exit 0; fi
+      sleep 1
+    done
+    echo "a API não respondeu em 60 s" >&2; exit 1'
 fi
