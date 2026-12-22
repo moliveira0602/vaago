@@ -1,7 +1,8 @@
 <?php
 // Proxy mínimo para a API Go (127.0.0.1:8480). Existe porque a conta não pode configurar o
 // ProxyPass do Apache (ver deploy/vps/README.md). Só encaminha /api/v1/*, o manifest e as páginas
-// públicas das barbearias (/b/<slug>, logótipo e QR), o sitemap.xml e o robots.txt do domínio principal.
+// públicas das barbearias (/b/<slug>, logótipo e QR), o sitemap.xml e o robots.txt do domínio principal,
+// e (só leitura) o preçário e o estado do registo que a home mostra.
 declare(strict_types=1);
 
 const UPSTREAM = 'http://127.0.0.1:8480';
@@ -21,7 +22,7 @@ if ($path === '/manifest.webmanifest') {
     $path = '/api/v1/public/manifest.webmanifest';
 }
 // Páginas públicas (HTML para pessoas e motores de pesquisa): só no domínio principal e só leitura.
-$public = (bool) preg_match('#^/(b/[a-z0-9-]{1,63}(/logo|/qr\.png)?|sitemap\.xml|robots\.txt)$#', $path);
+$public = (bool) preg_match('#^/(b/[a-z0-9-]{1,63}(/logo|/qr\.png)?|sitemap\.xml|robots\.txt|api/v1/public/(plans|signup/status))$#', $path);
 if (!$public && (strpos($path, '/api/v1/') !== 0 || strpos($path, '..') !== false || !preg_match('#^/api/v1/[A-Za-z0-9._~%/\-]*$#', $path))) {
     fail(404, 'não encontrado');
 }

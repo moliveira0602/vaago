@@ -180,7 +180,7 @@ type urlSet struct {
 }
 type sitemapURL struct {
 	Loc     string `xml:"loc"`
-	LastMod string `xml:"lastmod"`
+	LastMod string `xml:"lastmod,omitempty"`
 }
 
 func (h *Handler) SitemapHandler() http.HandlerFunc {
@@ -191,6 +191,7 @@ func (h *Handler) SitemapHandler() http.HandlerFunc {
 			return
 		}
 		set := urlSet{Xmlns: "http://www.sitemaps.org/schemas/sitemap/0.9"}
+		set.URLs = append(set.URLs, sitemapURL{Loc: h.cfg.SiteURL() + "/"}) // a home comercial
 		for _, e := range entries {
 			set.URLs = append(set.URLs, sitemapURL{Loc: h.cfg.PageURL(e.Slug), LastMod: e.UpdatedAt.UTC().Format("2006-01-02")})
 		}

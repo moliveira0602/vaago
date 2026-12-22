@@ -149,6 +149,9 @@ func TestIntegrationSitemapAndRobots(t *testing.T) {
 	for _, u := range set.URLs {
 		locs[u.Loc] = true
 	}
+	if !locs["https://vaago.online/"] {
+		t.Error("a home comercial devia estar no sitemap")
+	}
 	if !locs["https://vaago.online/b/"+full] {
 		t.Error("barbearia completa devia estar no sitemap")
 	}

@@ -134,7 +134,13 @@ export function BusinessApp() {
     let alive = true;
     fetch("/api/v1/public/signup/status", { cache: "no-store" })
       .then((res) => (res.ok ? (res.json() as Promise<{ enabled: boolean }>) : null))
-      .then((data) => alive && setSignupEnabled(Boolean(data?.enabled)))
+      .then((data) => {
+        if (!alive) return;
+        const enabled = Boolean(data?.enabled);
+        setSignupEnabled(enabled);
+        // A landing leva aqui com ?registo=1: abre logo o formulário (só se o registo estiver ligado).
+        if (enabled && new URLSearchParams(window.location.search).get("registo") === "1") setShowSignup(true);
+      })
       .catch(() => undefined);
     return () => {
       alive = false;

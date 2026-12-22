@@ -21,13 +21,23 @@ if [[ $what == web || $what == all ]]; then
     echo "web publicado"'
 fi
 if [[ $what == site || $what == all ]]; then
-  # Ficheiros novos da home/páginas públicas. Não toca em index.html, style.css, pitch/ nem no resto de assets/.
+  # Home comercial (index.html, style.css, script.js, motion.js, pricing.js) e páginas públicas. Não toca em pitch/ nem no resto de assets/.
+  "${SCP[@]}" "$ROOT/deploy/vps/home/index.html" "$ROOT/deploy/vps/home/style.css" "$ROOT/deploy/vps/home/script.js" "$HOST:vaggo/releases/"
+  "${SCP[@]}" "$ROOT/deploy/vps/home/assets/motion.js" "$ROOT/deploy/vps/home/assets/pricing.js" "$HOST:vaggo/releases/"
   "${SCP[@]}" "$ROOT/deploy/vps/api-proxy.php" "$HOST:vaggo/releases/_api.php"
   "${SCP[@]}" "$ROOT/deploy/vps/htaccess-home" "$HOST:vaggo/releases/htaccess-home"
   "${SCP[@]}" "$ROOT/deploy/vps/home/assets/og-vaago.png" "$HOST:vaggo/releases/og-vaago.png"
   "${SCP[@]}" "$ROOT/deploy/vps/home/assets/fonts/plus-jakarta-sans-latin.woff2" "$HOST:vaggo/releases/plus-jakarta-sans-latin.woff2"
   "${SSH[@]}" 'set -e; cd ~/public_html; R=$HOME/vaggo/releases
-    cp -p .htaccess ".htaccess.bak-$(date +%Y%m%d-%H%M%S)"
+    B=$(date +%Y%m%d-%H%M%S)
+    cp -p .htaccess ".htaccess.bak-$B"
+    # cópia de segurança da home anterior (um único comando para repor)
+    mkdir -p "$HOME/vaggo/backups/home-$B"; cp -p index.html style.css script.js "$HOME/vaggo/backups/home-$B/"; cp -p assets/motion.js "$HOME/vaggo/backups/home-$B/"
+    cp "$R/index.html" index.html.new; mv -f index.html.new index.html
+    cp "$R/style.css" style.css.new; mv -f style.css.new style.css
+    cp "$R/script.js" script.js.new; mv -f script.js.new script.js
+    cp "$R/motion.js" assets/motion.js.new; mv -f assets/motion.js.new assets/motion.js
+    cp "$R/pricing.js" assets/pricing.js.new; mv -f assets/pricing.js.new assets/pricing.js
     mkdir -p assets/fonts
     cp "$R/og-vaago.png" assets/og-vaago.png; cp "$R/plus-jakarta-sans-latin.woff2" assets/fonts/plus-jakarta-sans-latin.woff2
     cp "$R/_api.php" _api.php.new; mv -f _api.php.new _api.php

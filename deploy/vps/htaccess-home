@@ -25,6 +25,9 @@ RewriteCond %{HTTP_HOST} ^(www\.)?vaago\.online$ [NC]
 RewriteRule ^b/[a-z0-9-]+(/logo|/qr\.png)?$ /_api.php [L]
 RewriteCond %{HTTP_HOST} ^(www\.)?vaago\.online$ [NC]
 RewriteRule ^(sitemap\.xml|robots\.txt)$ /_api.php [L]
+# Só leitura: o preçário e o estado do registo que a home mostra (a API valida o resto).
+RewriteCond %{HTTP_HOST} ^(www\.)?vaago\.online$ [NC]
+RewriteRule ^api/v1/public/(plans|signup/status)$ /_api.php [L]
 </IfModule>
 
 # Cabeçalhos de segurança para vaago.online (home e /pitch). Só se aplicam ao domínio principal.

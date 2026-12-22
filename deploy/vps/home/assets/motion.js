@@ -85,7 +85,7 @@
     if (seen.has(el)) return; seen.add(el);
     M.animate(el, { opacity: [0, 1], transform: ["translateY(20px)", "translateY(0px)"] }, { duration: 1, delay: delay || 0, ease: [0.22, 1, 0.36, 1] });
   }
-  [".benefits > div", ".product h2", ".product-card", ".features h2", ".feat-grid li", ".barber-copy > *", ".how h2", ".steps article", ".faq h2", ".faq details", ".final-cta"].forEach(function (sel) {
+  [".benefits > div", ".noinstall .ni-copy", ".noinstall .ni-steps li", ".product h2", ".product-card", ".features h2", ".feat-grid li", ".barber-copy > *", ".how h2", ".steps article", ".pricing h2", ".pricing .lead", ".includes", ".founders-in", ".faq h2", ".faq details", ".final-cta"].forEach(function (sel) {
     Array.prototype.forEach.call(document.querySelectorAll(sel), function (el, i) {
       M.inView(el, function () { reveal(el, Math.min(i % 3, 2) * 0.07); }, { margin: "0px 0px 14% 0px" });
     });
