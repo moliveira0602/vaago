@@ -491,13 +491,13 @@ export function BookingFlow() {
               {cancelledDone ? "Marcação cancelada" : confirmed.status === "completed" ? "Atendimento concluído" : confirmed.status === "pending" ? "Pedido enviado" : "Marcação confirmada"}
             </h1>
             {confirmed.status === "pending" && !cancelledDone ? (
-              <p role="status" className="mt-2 text-[13px] font-semibold text-white/90">
+              <p role="status" className="mt-2 text-[13px] font-semibold opacity-90">
                 A barbearia ainda tem de aceitar a marcação. Vais receber uma notificação e um email quando for confirmada.
               </p>
             ) : null}
-            {rescheduledNotice ? <p role="status" className="mt-2 text-[13px] font-semibold text-white/90">Marcação reagendada com sucesso.</p> : null}
+            {rescheduledNotice ? <p role="status" className="mt-2 text-[13px] font-semibold opacity-90">Marcação reagendada com sucesso.</p> : null}
             <p className="mt-5 tabular-nums text-[44px] font-bold leading-none tracking-[-0.04em]">{formatSlotTime(confirmed.startsAt, tz)}</p>
-            <p className="mt-2 text-[15px] font-medium text-white/90">{formatFullDate(confirmed.startsAt, tz)}</p>
+            <p className="mt-2 text-[15px] font-medium opacity-90">{formatFullDate(confirmed.startsAt, tz)}</p>
           </div>
 
           <div className="relative">
