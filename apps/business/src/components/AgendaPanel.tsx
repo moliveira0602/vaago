@@ -54,7 +54,11 @@ export function AgendaPanel({ bookings, date, today, timezone, isBarber, busyId,
   if (!days.includes(date)) days.push(date);
 
   useEffect(() => {
-    stripRef.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.scrollIntoView({ inline: "center", block: "nearest" });
+    // Desloca só a faixa de dias. scrollIntoView mexia também na página (scroll horizontal indevido).
+    const strip = stripRef.current;
+    const selected = strip?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!strip || !selected) return;
+    strip.scrollTo({ left: selected.offsetLeft - (strip.clientWidth - selected.offsetWidth) / 2 });
   }, [date]);
 
   const active = bookings.filter((b) => b.status !== "cancelled" && b.status !== "no_show");
@@ -86,7 +90,7 @@ export function AgendaPanel({ bookings, date, today, timezone, isBarber, busyId,
         </p>
       </div>
 
-      <div ref={stripRef} className="-mx-5 flex gap-2 overflow-x-auto px-5 pb-1" role="group" aria-label="Escolher dia">
+      <div ref={stripRef} className="relative -mx-5 flex gap-2 overflow-x-auto px-5 pb-1" role="group" aria-label="Escolher dia">
         {days.map((iso) => {
           const { weekday, day } = dayParts(iso);
           const selected = iso === date;
